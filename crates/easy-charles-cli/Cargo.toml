@@ -1,0 +1,24 @@
+[package]
+name = "easy-charles-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "easy-charles"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+bytes.workspace = true
+clap.workspace = true
+comfy-table.workspace = true
+easy-charles-core = { path = "../easy-charles-core" }
+easy-charles-proxy = { path = "../easy-charles-proxy" }
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
