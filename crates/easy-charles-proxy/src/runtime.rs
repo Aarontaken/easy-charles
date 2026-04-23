@@ -1,0 +1,310 @@
+//! Top-level proxy runtime: owns config, certificates, the upstream HTTP
+//! client, and the session store. Drives the accept loop.
+
+use std::collections::HashSet;
+use std::convert::Infallible;
+use std::io;
+use std::net::{IpAddr, SocketAddr};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use anyhow::{Context, Result};
+use easy_charles_core::config::{is_client_allowed, ProxyConfig};
+use easy_charles_core::model::{Session, SessionFilter, SessionSummary};
+use easy_charles_core::storage::SessionStore;
+use http::Method;
+use hyper::body::Incoming;
+use hyper::server::conn::http1;
+use hyper::service::service_fn;
+use hyper::Request;
+use hyper::Response;
+use hyper_rustls::HttpsConnectorBuilder;
+use hyper_util::client::legacy::Client;
+use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::signal;
+
+use crate::addr::{detected_lan_endpoints, is_loopback_listen, suggested_access_addresses};
+use crate::cert::CertAuthority;
+use crate::connect::handle_connect;
+use crate::fdlimit;
+use crate::upstream::MaybeProxyConnector;
+use crate::web;
+use crate::ProxyBody;
+
+/// Shared, cheaply-cloneable proxy runtime.
+///
+/// Holds the upstream HTTPS-capable HTTP client, generated CA, session store,
+/// and config. All `forward_request` / `intercept_tls` / web handlers operate
+/// against this struct.
+pub struct ProxyRuntime<S>
+where
+    S: SessionStore + 'static,
+{
+    pub(crate) config: ProxyConfig,
+    pub(crate) store: Arc<S>,
+    pub(crate) cert_authority: Arc<CertAuthority>,
+    pub(crate) client: Client<hyper_rustls::HttpsConnector<MaybeProxyConnector>, ProxyBody>,
+    /// Tracks client IPs we've already warned about being filtered out, so
+    /// we log "rejected client X" once per address instead of spamming
+    /// stdout when a Mac app keeps retrying.
+    pub(crate) reported_denials: Arc<Mutex<HashSet<IpAddr>>>,
+}
+
+impl<S> Clone for ProxyRuntime<S>
+where
+    S: SessionStore + 'static,
+{
+    fn clone(&self) -> Self {
+        Self {
+            config: self.config.clone(),
+            store: self.store.clone(),
+            cert_authority: self.cert_authority.clone(),
+            client: self.client.clone(),
+            reported_denials: self.reported_denials.clone(),
+        }
+    }
+}
+
+impl<S> ProxyRuntime<S>
+where
+    S: SessionStore + 'static,
+{
+    pub fn new(config: ProxyConfig, store: Arc<S>) -> Result<Self> {
+        let connector = MaybeProxyConnector::new(config.upstream_proxy.clone());
+        let client = Client::builder(TokioExecutor::new()).build(
+            HttpsConnectorBuilder::new()
+                .with_webpki_roots()
+                .https_or_http()
+                .enable_http1()
+                .wrap_connector(connector),
+        );
+
+        let cert_authority = Arc::new(CertAuthority::load_or_create(&config.data_dir)?);
+
+        Ok(Self {
+            config,
+            store,
+            cert_authority,
+            client,
+            reported_denials: Arc::new(Mutex::new(HashSet::new())),
+        })
+    }
+
+    /// True when forwarding a request from this client should proceed.
+    /// Local web requests (UI, cert, API) bypass this check by being
+    /// dispatched before any caller asks the runtime.
+    pub(crate) fn is_forward_allowed(&self, client: IpAddr) -> bool {
+        is_client_allowed(&self.config.client_allowlist, client)
+    }
+
+    /// Logs the first time we reject `client`. Returns true on first sight.
+    pub(crate) fn note_denied_client(&self, client: IpAddr) -> bool {
+        let mut set = match self.reported_denials.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        set.insert(client)
+    }
+
+    pub fn cert_pem(&self) -> &str {
+        self.cert_authority.cert_pem()
+    }
+
+    pub fn cert_path(&self) -> PathBuf {
+        self.cert_authority.cert_path(&self.config.data_dir)
+    }
+
+    pub fn list_sessions(&self) -> Vec<SessionSummary> {
+        self.store.list()
+    }
+
+    pub fn list_sessions_filtered(&self, filter: &SessionFilter) -> Vec<SessionSummary> {
+        self.store.list_filtered(filter)
+    }
+
+    pub fn get_session(&self, id: &str) -> Option<Session> {
+        self.store.get(id)
+    }
+
+    pub fn export_sessions_json(&self) -> Result<String> {
+        easy_charles_core::export::export_json(&self.store.all())
+    }
+
+    pub fn export_sessions_har(&self) -> Result<String> {
+        easy_charles_core::export::export_har(&self.store.all())
+    }
+
+    pub fn suggested_bind_addresses(&self) -> Vec<String> {
+        suggested_access_addresses(&self.config.listen_addr)
+    }
+
+    /// LAN endpoints the proxy could be reached on if it were rebound to
+    /// `0.0.0.0`. Returned even when the current listen is loopback —
+    /// the caller decides whether to display them as a hint.
+    pub fn detected_lan_endpoints(&self) -> Vec<String> {
+        let port = self
+            .config
+            .listen_addr
+            .rsplit_once(':')
+            .and_then(|(_, p)| p.parse::<u16>().ok())
+            .unwrap_or(8888);
+        detected_lan_endpoints(port)
+    }
+
+    pub fn is_loopback_only(&self) -> bool {
+        is_loopback_listen(&self.config.listen_addr)
+    }
+
+    pub fn has_client_allowlist(&self) -> bool {
+        !self.config.client_allowlist.is_empty()
+    }
+
+    /// Lossy renderer for printing the allowlist back to the operator.
+    pub fn client_allowlist_summary(&self) -> Vec<String> {
+        self.config
+            .client_allowlist
+            .iter()
+            .map(|rule| match rule {
+                easy_charles_core::config::ClientMatcher::Single(addr) => addr.to_string(),
+                easy_charles_core::config::ClientMatcher::CidrV4 { network, prefix } => {
+                    format!("{network}/{prefix}")
+                }
+                easy_charles_core::config::ClientMatcher::Lan => "lan".to_string(),
+                easy_charles_core::config::ClientMatcher::Loopback => "loopback".to_string(),
+            })
+            .collect()
+    }
+
+    pub async fn run(self) -> Result<()> {
+        match fdlimit::ensure_min_open_files() {
+            Ok(limit) if limit > 0 => {
+                eprintln!("file descriptor limit: {limit}");
+                if limit < 1024 {
+                    eprintln!(
+                        "warning: fd limit is very low; a busy browser will likely \
+                         exhaust it. Try `ulimit -n 8192` before starting the proxy."
+                    );
+                }
+            }
+            Ok(_) => {}
+            Err(error) => {
+                eprintln!("warning: could not raise RLIMIT_NOFILE: {error}");
+            }
+        }
+
+        let listener = TcpListener::bind(&self.config.listen_addr)
+            .await
+            .with_context(|| format!("failed to bind {}", self.config.listen_addr))?;
+        let local_addr = listener.local_addr()?;
+        let runtime = Arc::new(self);
+
+        loop {
+            tokio::select! {
+                accept_result = listener.accept() => {
+                    match accept_result {
+                        Ok((stream, client_addr)) => {
+                            let runtime = runtime.clone();
+                            tokio::spawn(async move {
+                                if let Err(error) =
+                                    serve_connection(stream, client_addr, runtime, local_addr).await
+                                {
+                                    eprintln!("connection error from {client_addr}: {error:#}");
+                                }
+                            });
+                        }
+                        Err(error) => {
+                            // Treat any accept failure as transient: the most common
+                            // case is EMFILE (too many open files) when a browser
+                            // floods us with parallel CONNECT tunnels. Log, back off
+                            // briefly, and keep serving — never let a single accept
+                            // error kill the whole daemon.
+                            eprintln!("accept error: {error}");
+                            if is_fatal_accept_error(&error) {
+                                return Err(error.into());
+                            }
+                            tokio::time::sleep(Duration::from_millis(50)).await;
+                        }
+                    }
+                }
+                _ = signal::ctrl_c() => {
+                    break;
+                }
+            }
+        }
+
+        Ok(())
+    }
+}
+
+fn is_fatal_accept_error(error: &io::Error) -> bool {
+    // Configuration / programmer errors that won't ever recover on their own.
+    matches!(
+        error.kind(),
+        io::ErrorKind::InvalidInput | io::ErrorKind::PermissionDenied
+    )
+}
+
+async fn serve_connection<S>(
+    stream: TcpStream,
+    client_addr: SocketAddr,
+    runtime: Arc<ProxyRuntime<S>>,
+    local_addr: SocketAddr,
+) -> Result<()>
+where
+    S: SessionStore + 'static,
+{
+    let service = service_fn(move |request| {
+        let runtime = runtime.clone();
+        async move {
+            Ok::<_, Infallible>(
+                handle_request(request, client_addr, runtime, local_addr)
+                    .await
+                    .unwrap_or_else(web::error_response),
+            )
+        }
+    });
+
+    http1::Builder::new()
+        .preserve_header_case(true)
+        .title_case_headers(true)
+        // Reclaim FDs from clients that open a TCP connection but never
+        // send a request (browser preconnect, port scanners, hung peers).
+        // `header_read_timeout` requires an installed timer; hyper panics
+        // otherwise on the first request.
+        .timer(TokioTimer::new())
+        .header_read_timeout(Duration::from_secs(60))
+        .serve_connection(TokioIo::new(stream), service)
+        .with_upgrades()
+        .await?;
+
+    Ok(())
+}
+
+async fn handle_request<S>(
+    request: Request<Incoming>,
+    client_addr: SocketAddr,
+    runtime: Arc<ProxyRuntime<S>>,
+    local_addr: SocketAddr,
+) -> Result<Response<ProxyBody>>
+where
+    S: SessionStore + 'static,
+{
+    if is_local_request(&request) {
+        return web::handle_local_request(&runtime, request, local_addr).await;
+    }
+
+    if request.method() == Method::CONNECT {
+        return handle_connect(request, client_addr, runtime).await;
+    }
+
+    crate::forward::forward_request(&runtime, request, client_addr, "http".to_string(), None).await
+}
+
+fn is_local_request(request: &Request<Incoming>) -> bool {
+    if request.uri().scheme().is_some() {
+        return false;
+    }
+    web::is_local_path(request.uri().path())
+}

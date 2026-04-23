@@ -6,7 +6,7 @@ use anyhow::{anyhow, Context, Result};
 use bytes::Bytes;
 use clap::{Parser, Subcommand, ValueEnum};
 use comfy_table::{presets::UTF8_FULL, ContentArrangement, Table};
-use easy_charles_core::config::ProxyConfig;
+use easy_charles_core::config::{ClientMatcher, ProxyConfig, UpstreamProxyConfig};
 use easy_charles_core::model::{Session, SessionSummary};
 use easy_charles_core::storage::MemorySessionStore;
 use easy_charles_proxy::ProxyRuntime;
@@ -31,6 +31,27 @@ enum Command {
     Start {
         #[arg(long, default_value = "0.0.0.0:8888")]
         listen: String,
+        /// Forward outbound traffic through an upstream HTTP proxy
+        /// (e.g. ClashX / Surge). Accepts host:port or http://host:port.
+        /// When set, we send every captured request through the upstream
+        /// using HTTP CONNECT, so DNS + routing are delegated to it.
+        #[arg(long, value_name = "HOST:PORT")]
+        upstream_proxy: Option<String>,
+        /// Only accept proxied (CONNECT/HTTP) traffic from clients whose
+        /// IP matches at least one of these rules. Repeatable.
+        ///
+        /// Each rule is one of:
+        ///   IP        e.g. 192.168.31.42 or ::1
+        ///   CIDR      e.g. 192.168.31.0/24
+        ///   lan       any RFC1918 LAN address (10/8, 172.16/12, 192.168/16)
+        ///   loopback  127.0.0.1 / ::1
+        ///
+        /// The local web UI (/app, /cert, /__easy_charles_api) is always
+        /// reachable regardless of this filter, so you can't lock yourself
+        /// out. Typical Android-only setup:
+        ///   --listen 0.0.0.0:8888 --allow-client lan
+        #[arg(long = "allow-client", value_name = "SPEC")]
+        allow_client: Vec<String>,
     },
     Cert {
         #[command(subcommand)]
@@ -55,6 +76,14 @@ enum SessionsCommand {
     List {
         #[arg(long, default_value = "127.0.0.1:8888")]
         server: String,
+        #[arg(long, help = "Filter by host substring (case-insensitive)")]
+        host: Option<String>,
+        #[arg(long, help = "Filter by HTTP method, e.g. GET")]
+        method: Option<String>,
+        #[arg(long, help = "Filter by exact response status code")]
+        status: Option<u16>,
+        #[arg(long, help = "Filter by request path substring")]
+        path: Option<String>,
     },
     Show {
         #[arg(long)]
@@ -87,34 +116,105 @@ async fn main() -> Result<()> {
     let cli = Cli::parse();
 
     match cli.command {
-        Command::Start { listen } => start_command(listen).await,
+        Command::Start {
+            listen,
+            upstream_proxy,
+            allow_client,
+        } => start_command(listen, upstream_proxy, allow_client).await,
         Command::Cert { command } => cert_command(command),
         Command::Sessions { command } => sessions_command(command).await,
     }
 }
 
-async fn start_command(listen: String) -> Result<()> {
+async fn start_command(
+    listen: String,
+    upstream_proxy: Option<String>,
+    allow_client: Vec<String>,
+) -> Result<()> {
+    let upstream_proxy = upstream_proxy
+        .map(|raw| UpstreamProxyConfig::parse(&raw).map_err(|error| anyhow!(error)))
+        .transpose()?;
+
+    let client_allowlist = allow_client
+        .iter()
+        .map(|raw| ClientMatcher::parse(raw).map_err(|error| anyhow!(error)))
+        .collect::<Result<Vec<_>>>()?;
+
     let config = ProxyConfig {
         listen_addr: listen.clone(),
+        upstream_proxy: upstream_proxy.clone(),
+        client_allowlist,
         ..ProxyConfig::default()
     };
     let store = Arc::new(MemorySessionStore::new(config.max_sessions));
     let runtime = ProxyRuntime::new(config, store)?;
     let suggested = runtime.suggested_bind_addresses();
+    let lan_hint = if runtime.is_loopback_only() {
+        runtime.detected_lan_endpoints()
+    } else {
+        Vec::new()
+    };
+    let allowlist_summary = runtime.client_allowlist_summary();
 
     println!("easy-charles listening on {listen}");
-    println!("suggested proxy addresses:");
-    for addr in &suggested {
-        println!("  - {addr}");
+    if let Some(upstream) = &upstream_proxy {
+        println!(
+            "forwarding outbound traffic through upstream proxy: {}",
+            upstream.addr()
+        );
     }
+
+    if !allowlist_summary.is_empty() {
+        println!("only forwarding traffic from clients matching:");
+        for rule in &allowlist_summary {
+            println!("  - {rule}");
+        }
+    }
+
+    match suggested.as_slice() {
+        [] => {}
+        [single] => println!("proxy address: {single}"),
+        many => {
+            println!("proxy addresses:");
+            for addr in many {
+                println!("  - {addr}");
+            }
+        }
+    }
+
     if let Some(primary) = suggested.first() {
-        println!("web ui: http://{primary}/app");
-        println!("setup page: http://{primary}/setup");
-        println!("certificate: http://{primary}/cert");
+        println!("web ui:       http://{primary}/app");
+        println!("setup page:   http://{primary}/setup");
+        println!("certificate:  http://{primary}/cert");
         println!("health check: http://{primary}/check");
     }
 
+    if !lan_hint.is_empty() {
+        println!();
+        println!(
+            "tip: the proxy is bound to loopback only, so phones / other devices on \
+             your LAN can't reach it. To expose it, restart with"
+        );
+        println!("     --listen 0.0.0.0:{}", listen_port(&listen));
+        println!("then point those devices at one of:");
+        for addr in &lan_hint {
+            println!("  - {addr}");
+        }
+    } else if allowlist_summary.is_empty() && !runtime.is_loopback_only() {
+        println!();
+        println!(
+            "tip: every Mac app configured to use this proxy will also be recorded. \
+             To capture only your phone (or another LAN device), add e.g."
+        );
+        println!("     --allow-client lan");
+        println!("     --allow-client 192.168.31.42");
+    }
+
     runtime.run().await
+}
+
+fn listen_port(listen: &str) -> &str {
+    listen.rsplit_once(':').map(|(_, p)| p).unwrap_or("8888")
 }
 
 fn cert_command(command: CertCommand) -> Result<()> {
@@ -135,9 +235,40 @@ fn cert_command(command: CertCommand) -> Result<()> {
 
 async fn sessions_command(command: SessionsCommand) -> Result<()> {
     match command {
-        SessionsCommand::List { server } => {
-            let sessions: Vec<SessionSummary> =
-                fetch_json(&server, "/__easy_charles_api/sessions").await?;
+        SessionsCommand::List {
+            server,
+            host,
+            method,
+            status,
+            path,
+        } => {
+            let mut params: Vec<(&str, String)> = Vec::new();
+            if let Some(host) = host {
+                params.push(("host", host));
+            }
+            if let Some(method) = method {
+                params.push(("method", method));
+            }
+            if let Some(status) = status {
+                params.push(("status", status.to_string()));
+            }
+            if let Some(path) = path {
+                params.push(("path", path));
+            }
+
+            let mut url = "/__easy_charles_api/sessions".to_string();
+            if !params.is_empty() {
+                url.push('?');
+                url.push_str(
+                    &params
+                        .iter()
+                        .map(|(key, value)| format!("{key}={}", url_encode(value)))
+                        .collect::<Vec<_>>()
+                        .join("&"),
+                );
+            }
+
+            let sessions: Vec<SessionSummary> = fetch_json(&server, &url).await?;
             render_sessions_table(&sessions);
             Ok(())
         }
@@ -234,4 +365,22 @@ impl ExportFormat {
             Self::Har => "har",
         }
     }
+}
+
+/// Minimal `application/x-www-form-urlencoded` encoder for query values.
+///
+/// We avoid pulling in `percent-encoding` because the only thing we ever
+/// pass in are user-provided filters (host, method, path...), which are
+/// short ASCII strings.
+fn url_encode(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char);
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
 }

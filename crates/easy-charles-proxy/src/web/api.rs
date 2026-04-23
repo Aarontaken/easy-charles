@@ -1,0 +1,158 @@
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+use anyhow::Result;
+use easy_charles_core::model::SessionFilter;
+use easy_charles_core::storage::SessionStore;
+use http::{Response, StatusCode};
+use serde_json::json;
+
+use crate::runtime::ProxyRuntime;
+use crate::ProxyBody;
+
+pub(super) fn check(local_addr: SocketAddr) -> Result<Response<ProxyBody>> {
+    let body = serde_json::to_string_pretty(&json!({
+        "status": "ok",
+        "listen": local_addr.to_string(),
+        "message": "Open this URL from Android to verify LAN access, then configure Wi-Fi proxy to this host and port.",
+    }))?;
+    super::response(StatusCode::OK, "application/json; charset=utf-8", body)
+}
+
+pub(super) fn cert<S>(runtime: &Arc<ProxyRuntime<S>>) -> Response<ProxyBody>
+where
+    S: SessionStore + 'static,
+{
+    super::response(
+        StatusCode::OK,
+        "application/x-pem-file",
+        runtime.cert_pem().to_string(),
+    )
+    .unwrap_or_else(super::error_response)
+}
+
+pub(super) fn sessions<S>(runtime: &Arc<ProxyRuntime<S>>, query: &str) -> Result<Response<ProxyBody>>
+where
+    S: SessionStore + 'static,
+{
+    let filter = parse_session_filter(query);
+    let summaries = runtime.list_sessions_filtered(&filter);
+    let body = serde_json::to_string_pretty(&summaries)?;
+    super::response(StatusCode::OK, "application/json; charset=utf-8", body)
+}
+
+pub(super) fn session_detail<S>(runtime: &Arc<ProxyRuntime<S>>, id: &str) -> Response<ProxyBody>
+where
+    S: SessionStore + 'static,
+{
+    match runtime.get_session(id) {
+        Some(session) => {
+            let body = match serde_json::to_string_pretty(&session) {
+                Ok(body) => body,
+                Err(error) => return super::error_response(error.into()),
+            };
+            super::response(StatusCode::OK, "application/json; charset=utf-8", body)
+                .unwrap_or_else(super::error_response)
+        }
+        None => super::plain(StatusCode::NOT_FOUND, "session not found"),
+    }
+}
+
+pub(super) fn export<S>(runtime: &Arc<ProxyRuntime<S>>, query: &str) -> Result<Response<ProxyBody>>
+where
+    S: SessionStore + 'static,
+{
+    let format = query_param(query, "format").unwrap_or_else(|| "json".to_string());
+    let body = match format.as_str() {
+        "har" => runtime.export_sessions_har()?,
+        _ => runtime.export_sessions_json()?,
+    };
+    super::response(StatusCode::OK, "application/json; charset=utf-8", body)
+}
+
+fn parse_session_filter(query: &str) -> SessionFilter {
+    SessionFilter {
+        host: query_param(query, "host"),
+        method: query_param(query, "method"),
+        status_code: query_param(query, "status").and_then(|value| value.parse().ok()),
+        path_contains: query_param(query, "path"),
+    }
+}
+
+fn query_param(query: &str, key: &str) -> Option<String> {
+    if query.is_empty() {
+        return None;
+    }
+    for pair in query.split('&') {
+        let mut parts = pair.splitn(2, '=');
+        let name = parts.next()?;
+        if name == key {
+            let raw = parts.next().unwrap_or("");
+            return Some(percent_decode(raw));
+        }
+    }
+    None
+}
+
+fn percent_decode(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b'%' if i + 2 < bytes.len() => {
+                if let Ok(byte) = u8::from_str_radix(
+                    std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or(""),
+                    16,
+                ) {
+                    out.push(byte);
+                    i += 3;
+                } else {
+                    out.push(bytes[i]);
+                    i += 1;
+                }
+            }
+            other => {
+                out.push(other);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(out).unwrap_or_else(|_| value.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_session_filter_from_query() {
+        let filter = parse_session_filter("host=api.example.com&method=POST&status=401");
+        assert_eq!(filter.host.as_deref(), Some("api.example.com"));
+        assert_eq!(filter.method.as_deref(), Some("POST"));
+        assert_eq!(filter.status_code, Some(401));
+        assert!(filter.path_contains.is_none());
+    }
+
+    #[test]
+    fn empty_query_yields_empty_filter() {
+        let filter = parse_session_filter("");
+        assert!(filter.is_empty());
+    }
+
+    #[test]
+    fn percent_decode_handles_plus_and_hex() {
+        assert_eq!(percent_decode("hello+world"), "hello world");
+        assert_eq!(percent_decode("%2Fapi%2Fv1"), "/api/v1");
+    }
+
+    #[test]
+    fn ignores_invalid_status_code() {
+        let filter = parse_session_filter("status=not-a-number");
+        assert!(filter.status_code.is_none());
+    }
+}

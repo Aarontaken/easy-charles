@@ -1,0 +1,424 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>easy-charles</title>
+  <style>
+    :root {
+      --bg: #f3efe7;
+      --panel: rgba(255,255,255,0.84);
+      --panel-strong: #fffdf8;
+      --line: rgba(59, 43, 24, 0.12);
+      --text: #1f2937;
+      --muted: #6b7280;
+      --accent: #b45309;
+      --accent-soft: rgba(180, 83, 9, 0.12);
+      --ok: #166534;
+      --error: #b91c1c;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      color: var(--text);
+      background:
+        radial-gradient(circle at top left, rgba(251,191,36,0.18), transparent 32%),
+        linear-gradient(180deg, #f8f5ef 0%, #efe8de 100%);
+      min-height: 100vh;
+    }
+    .shell {
+      display: grid;
+      grid-template-columns: 380px 1fr;
+      min-height: 100vh;
+    }
+    .sidebar, .detail { padding: 24px; }
+    .sidebar {
+      border-right: 1px solid var(--line);
+      background: rgba(255, 251, 245, 0.72);
+      backdrop-filter: blur(12px);
+    }
+    .detail { background: rgba(248, 244, 236, 0.55); }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      box-shadow: 0 12px 40px rgba(62, 39, 19, 0.08);
+    }
+    .hero { padding: 18px; margin-bottom: 16px; }
+    .hero h1 { margin: 0 0 6px; font-size: 26px; }
+    .hero p { margin: 0; color: var(--muted); }
+    .toolbar { display: grid; gap: 10px; padding: 16px; margin-bottom: 16px; }
+    .toolbar-row { display: flex; gap: 10px; align-items: center; }
+    input {
+      width: 100%;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 11px 12px;
+      font: inherit;
+      background: #fff;
+    }
+    button, .link {
+      border: 0;
+      border-radius: 12px;
+      padding: 10px 14px;
+      font: inherit;
+      cursor: pointer;
+      background: var(--accent);
+      color: white;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .link.secondary, button.secondary {
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    .session-list {
+      display: grid;
+      gap: 10px;
+      max-height: calc(100vh - 260px);
+      overflow: auto;
+      padding-right: 4px;
+    }
+    .session-item {
+      padding: 14px;
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      background: var(--panel-strong);
+      cursor: pointer;
+      transition: transform .12s ease, border-color .12s ease, background .12s ease;
+    }
+    .session-item:hover {
+      transform: translateY(-1px);
+      border-color: rgba(180, 83, 9, 0.34);
+    }
+    .session-item.active {
+      background: #fff7ed;
+      border-color: rgba(180, 83, 9, 0.55);
+    }
+    .session-top, .meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .session-top strong {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .badge {
+      font-size: 12px;
+      padding: 4px 8px;
+      border-radius: 999px;
+      background: rgba(31, 41, 55, 0.08);
+      color: var(--muted);
+      flex: none;
+    }
+    .badge.ok { background: rgba(22, 101, 52, 0.12); color: var(--ok); }
+    .badge.error { background: rgba(185, 28, 28, 0.12); color: var(--error); }
+    .path {
+      margin: 8px 0 10px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      color: var(--muted);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .meta { font-size: 12px; color: var(--muted); }
+    .detail-grid { display: grid; gap: 16px; }
+    .detail-card { padding: 18px; }
+    .detail-header {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 16px;
+    }
+    .detail-header h2 { margin: 0; font-size: 22px; }
+    .kv {
+      display: grid;
+      grid-template-columns: 140px 1fr;
+      gap: 10px 14px;
+      font-size: 14px;
+    }
+    .kv div:nth-child(odd) { color: var(--muted); }
+    .two-col {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+    }
+    .block-title {
+      margin: 0 0 10px;
+      font-size: 14px;
+      text-transform: uppercase;
+      letter-spacing: .08em;
+      color: var(--muted);
+    }
+    .body-meta { margin: 0 0 10px; font-size: 12px; color: var(--muted); }
+    pre {
+      margin: 0;
+      white-space: pre-wrap;
+      word-break: break-word;
+      font-size: 12px;
+      line-height: 1.55;
+      padding: 14px;
+      border-radius: 14px;
+      background: #1f2937;
+      color: #f9fafb;
+      overflow: auto;
+      min-height: 84px;
+    }
+    .empty {
+      display: grid;
+      place-items: center;
+      min-height: calc(100vh - 48px);
+      text-align: center;
+      color: var(--muted);
+    }
+    .status { font-size: 13px; color: var(--muted); }
+    @media (max-width: 960px) {
+      .shell { grid-template-columns: 1fr; }
+      .sidebar { border-right: 0; border-bottom: 1px solid var(--line); }
+      .session-list { max-height: 360px; }
+      .two-col { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar">
+      <section class="hero card">
+        <h1>easy-charles</h1>
+        <p>Fast session browsing for the proxy already running on this machine.</p>
+      </section>
+      <section class="toolbar card">
+        <div class="toolbar-row">
+          <input id="search" type="search" placeholder="Filter by host, path, method or status">
+        </div>
+        <div class="toolbar-row">
+          <button id="refresh">Refresh</button>
+          <a class="link secondary" href="/setup">Setup</a>
+          <a class="link secondary" href="/__easy_charles_api/export?format=har">Export HAR</a>
+        </div>
+        <div class="status" id="status">Loading sessions from {{APP_BASE}}</div>
+      </section>
+      <div class="session-list" id="session-list"></div>
+    </aside>
+    <main class="detail">
+      <div id="detail-root" class="empty">
+        <div>
+          <h2>No session selected</h2>
+          <p>Pick a request on the left to inspect headers, bodies, and timing.</p>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    const state = {
+      sessions: [],
+      filtered: [],
+      selectedId: null,
+      search: ""
+    };
+
+    const listEl = document.getElementById("session-list");
+    const detailRoot = document.getElementById("detail-root");
+    const searchEl = document.getElementById("search");
+    const refreshEl = document.getElementById("refresh");
+    const statusEl = document.getElementById("status");
+
+    function escapeHtml(value) {
+      return String(value ?? "")
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;");
+    }
+
+    function formatStatus(session) {
+      if (session.error) return `<span class="badge error">${escapeHtml(session.error)}</span>`;
+      if (session.status_code) return `<span class="badge ok">${session.status_code}</span>`;
+      return `<span class="badge">pending</span>`;
+    }
+
+    function applyFilter() {
+      const query = state.search.trim().toLowerCase();
+      state.filtered = state.sessions.filter((session) => {
+        if (!query) return true;
+        const haystack = [
+          session.method,
+          session.scheme,
+          session.host,
+          session.path,
+          session.status_code ?? "",
+          session.error ?? ""
+        ].join(" ").toLowerCase();
+        return haystack.includes(query);
+      });
+
+      if (state.selectedId && !state.filtered.some((session) => session.id === state.selectedId)) {
+        state.selectedId = state.filtered[0]?.id ?? null;
+      }
+    }
+
+    function renderList() {
+      if (!state.filtered.length) {
+        listEl.innerHTML = `<div class="card session-item"><strong>No sessions yet</strong><div class="path">Open a page through the proxy, then refresh.</div></div>`;
+        return;
+      }
+
+      listEl.innerHTML = state.filtered.map((session) => `
+        <article class="session-item ${session.id === state.selectedId ? "active" : ""}" data-id="${session.id}">
+          <div class="session-top">
+            <strong>${escapeHtml(session.method)} ${escapeHtml(session.host)}:${session.port}</strong>
+            ${formatStatus(session)}
+          </div>
+          <div class="path">${escapeHtml(session.scheme)}://${escapeHtml(session.host)}:${session.port}${escapeHtml(session.path)}</div>
+          <div class="meta">
+            <span>${escapeHtml(session.started_at)}</span>
+            <span>${session.duration_ms ? `${session.duration_ms}ms` : "-"}</span>
+          </div>
+        </article>
+      `).join("");
+
+      for (const item of listEl.querySelectorAll(".session-item[data-id]")) {
+        item.addEventListener("click", () => {
+          state.selectedId = item.dataset.id;
+          renderList();
+          loadDetail(state.selectedId);
+        });
+      }
+    }
+
+    function renderDetail(session) {
+      if (!session) {
+        detailRoot.className = "empty";
+        detailRoot.innerHTML = `<div><h2>No session selected</h2><p>Pick a request on the left to inspect headers, bodies, and timing.</p></div>`;
+        return;
+      }
+
+      detailRoot.className = "detail-grid";
+      detailRoot.innerHTML = `
+        <section class="card detail-card">
+          <div class="detail-header">
+            <div>
+              <h2>${escapeHtml(session.method)} ${escapeHtml(session.host)}:${session.port}</h2>
+              <div class="path">${escapeHtml(session.scheme)}://${escapeHtml(session.host)}:${session.port}${escapeHtml(session.path)}</div>
+            </div>
+            <div>${formatStatus(session)}</div>
+          </div>
+          <div class="kv">
+            <div>Session ID</div><div><code>${escapeHtml(session.id)}</code></div>
+            <div>Started At</div><div>${escapeHtml(session.started_at)}</div>
+            <div>Client</div><div>${escapeHtml(session.client_addr)}</div>
+            <div>Duration</div><div>${session.duration_ms ? `${session.duration_ms}ms` : "-"}</div>
+            <div>Error</div><div>${escapeHtml(session.error ?? "-")}</div>
+          </div>
+        </section>
+        <section class="two-col">
+          <article class="card detail-card">
+            <h3 class="block-title">Request Headers</h3>
+            <pre>${escapeHtml(formatHeaders(session.request_headers))}</pre>
+          </article>
+          <article class="card detail-card">
+            <h3 class="block-title">Response Headers</h3>
+            <pre>${escapeHtml(formatHeaders(session.response_headers))}</pre>
+          </article>
+        </section>
+        <section class="two-col">
+          <article class="card detail-card">
+            <h3 class="block-title">Request Body</h3>
+            <div class="body-meta">${escapeHtml(bodySummary(session.request_body_preview))}</div>
+            <pre>${escapeHtml(formatBody(session.request_body_preview))}</pre>
+          </article>
+          <article class="card detail-card">
+            <h3 class="block-title">Response Body</h3>
+            <div class="body-meta">${escapeHtml(bodySummary(session.response_body_preview))}</div>
+            <pre>${escapeHtml(formatBody(session.response_body_preview))}</pre>
+          </article>
+        </section>
+      `;
+    }
+
+    function formatHeaders(headers) {
+      if (!headers?.length) return "(empty)";
+      return headers.map((header) => `${header.name}: ${header.value}`).join("\n");
+    }
+
+    function formatBody(body) {
+      if (!body) return "(empty)";
+      const suffix = body.truncated ? "\n\n[truncated]" : "";
+      const content = body.text || "(empty)";
+      if (body.is_binary && content !== "(empty)") {
+        return `Binary response preview in hex:\n\n${content}${suffix}`;
+      }
+      return `${content}${suffix}`;
+    }
+
+    function bodySummary(body) {
+      if (!body) return "No preview";
+      const size = typeof body.size === "number" ? `${body.size} bytes` : "unknown size";
+      const mode = body.summary || (body.is_binary ? "binary preview" : "text preview");
+      return `${mode} • ${size}`;
+    }
+
+    async function loadSessions() {
+      statusEl.textContent = "Refreshing sessions...";
+      const response = await fetch("/__easy_charles_api/sessions", { cache: "no-store" });
+      if (!response.ok) throw new Error(`Failed to load sessions: ${response.status}`);
+      state.sessions = await response.json();
+      if (!state.selectedId && state.sessions.length) {
+        state.selectedId = state.sessions[0].id;
+      }
+      applyFilter();
+      renderList();
+      if (state.selectedId) {
+        await loadDetail(state.selectedId);
+      } else {
+        renderDetail(null);
+      }
+      statusEl.textContent = `Loaded ${state.sessions.length} sessions`;
+    }
+
+    async function loadDetail(id) {
+      if (!id) return renderDetail(null);
+      statusEl.textContent = `Loading session ${id.slice(0, 8)}...`;
+      const response = await fetch(`/__easy_charles_api/sessions/${id}`, { cache: "no-store" });
+      if (!response.ok) {
+        renderDetail(null);
+        statusEl.textContent = `Failed to load session detail (${response.status})`;
+        return;
+      }
+      const session = await response.json();
+      renderDetail(session);
+      statusEl.textContent = `Viewing ${session.method} ${session.host}`;
+    }
+
+    searchEl.addEventListener("input", (event) => {
+      state.search = event.target.value;
+      applyFilter();
+      renderList();
+    });
+
+    refreshEl.addEventListener("click", () => {
+      loadSessions().catch(renderError);
+    });
+
+    function renderError(error) {
+      console.error(error);
+      statusEl.textContent = error.message;
+      detailRoot.className = "empty";
+      detailRoot.innerHTML = `<div><h2>Unable to load sessions</h2><p>${escapeHtml(error.message)}</p></div>`;
+    }
+
+    loadSessions().catch(renderError);
+    setInterval(() => loadSessions().catch(renderError), 4000);
+  </script>
+</body>
+</html>
