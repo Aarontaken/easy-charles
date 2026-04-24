@@ -17,6 +17,7 @@
 
 mod addr;
 mod cert;
+mod clients;
 mod connect;
 mod fdlimit;
 mod forward;
