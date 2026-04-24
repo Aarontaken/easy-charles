@@ -149,6 +149,17 @@ impl Default for ProxyConfig {
     }
 }
 
+/// True when `listen` (a `host:port` string) binds only to a loopback address.
+/// Mirrors the proxy crate's check so the CLI can pick a sensible default
+/// without depending on the proxy crate.
+pub fn is_listen_loopback_only(listen: &str) -> bool {
+    let host = listen
+        .rsplit_once(':')
+        .map(|(host, _)| host)
+        .unwrap_or(listen);
+    matches!(host, "127.0.0.1" | "::1" | "localhost")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -262,5 +273,13 @@ mod tests {
         assert!(is_client_allowed(&rules, ip("192.168.31.42")));
         assert!(is_client_allowed(&rules, ip("127.0.0.1")));
         assert!(!is_client_allowed(&rules, ip("8.8.8.8")));
+    }
+
+    #[test]
+    fn loopback_classifier_matches_proxy_helper() {
+        assert!(is_listen_loopback_only("127.0.0.1:8888"));
+        assert!(is_listen_loopback_only("localhost:8888"));
+        assert!(!is_listen_loopback_only("0.0.0.0:8888"));
+        assert!(!is_listen_loopback_only("192.168.1.5:8888"));
     }
 }
