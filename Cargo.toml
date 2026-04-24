@@ -22,6 +22,7 @@ hyper = { version = "1", features = ["client", "http1", "server"] }
 hyper-rustls = { version = "0.27", features = ["http1", "ring", "webpki-roots"] }
 hyper-util = { version = "0.1", features = ["client", "client-legacy", "http1", "server", "tokio"] }
 libc = "0.2"
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 rcgen = { version = "0.13", features = ["x509-parser"] }
 rustls = "0.23"
 serde = { version = "1", features = ["derive"] }
