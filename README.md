@@ -2,6 +2,30 @@
 
 An Android-first HTTP debugging proxy inspired by Charles, rebuilt around a small Rust core.
 
+## 60-Second Android Quick Start
+
+```bash
+cargo run --release --bin easy-charles
+```
+
+That's it. The proxy starts on `0.0.0.0:8888`, auto-restricts to LAN
+clients (so your Mac apps don't drown the log), and opens the WebUI in
+your default browser. The WebUI's quick-access panel shows:
+
+- The exact `host:port` to put in your phone's Wi-Fi proxy settings.
+- A QR code your phone can scan to download the easy-charles CA cert.
+- A live list of devices that have connected — green if the cert is
+  installed, amber if not.
+
+Useful flags:
+
+- `--no-open` — skip the auto-launched browser.
+- `--allow-client <SPEC>` (repeatable) — override the auto-LAN allowlist
+  (e.g. `--allow-client 192.168.31.42` to capture exactly one phone).
+- `--upstream-proxy HOST:PORT` — forward all captured traffic through an
+  existing proxy (ClashX / Surge / mihomo). Required when an existing
+  TUN-mode tool would otherwise re-intercept easy-charles itself.
+
 ## Goals
 
 - Keep the product focused on the 20% of features that solve 80% of debugging work.
@@ -77,28 +101,36 @@ Rust is a strong fit here because the hot path is a long-running network service
 
 What works today:
 
-- CLI: `start`, `cert export`, `sessions list/show/export` (JSON & HAR)
+- CLI zero-config entry: `easy-charles` (no args) is equivalent to
+  `easy-charles start --listen 0.0.0.0:8888`, auto-applies a LAN
+  allowlist, and opens the WebUI. Use `--no-open` to skip the browser.
+- Subcommands: `start`, `cert export`, `sessions list/show/export`
+  (JSON & HAR).
 - `start --upstream-proxy HOST:PORT` forwards every captured request
   through an upstream HTTP proxy via CONNECT tunnel — useful when your
   system is already behind ClashX/Surge/V2Ray and you still want to
-  MITM inspect the traffic
+  MITM inspect the traffic.
 - `start --allow-client <SPEC>` (repeatable) restricts MITM/forward to
-  matching client IPs only, so noisy local apps don't pollute the
-  capture. `<SPEC>` can be an IP, a CIDR, `lan` (RFC1918) or
-  `loopback`. The local web UI / API stays reachable regardless.
-  Typical Android-only setup:
-
-  ```bash
-  easy-charles start --listen 0.0.0.0:8888 --allow-client lan \
-                     --upstream-proxy 127.0.0.1:7897
-  ```
-- `sessions list` supports server-side filtering: `--host`, `--method`, `--status`, `--path`
-- HTTP/1.1 proxying + HTTPS MITM with an auto-generated root CA
-- In-memory session store with FIFO eviction
-- Embedded web UI at `/app`, Android onboarding page at `/setup`,
-  cert download at `/cert`, health check at `/check`
-- JSON API (`/__easy_charles_api/sessions[?host=..&method=..&status=..&path=..]`,
-  `/__easy_charles_api/sessions/<id>`, `/__easy_charles_api/export?format=json|har`)
+  matching client IPs only. `<SPEC>` can be an IP, a CIDR, `lan`
+  (RFC1918) or `loopback`. When you bind to a non-loopback address
+  without passing this flag, easy-charles defaults to `lan` so noisy
+  Mac apps don't pollute the capture. The local web UI / API stays
+  reachable regardless.
+- `sessions list` supports server-side filtering: `--host`, `--method`, `--status`, `--path`.
+- HTTP/1.1 proxying + HTTPS MITM with an auto-generated root CA.
+- In-memory session store with FIFO eviction.
+- Embedded web UI at `/app` with a quick-access onboarding panel (live
+  proxy address, scan-to-install cert QR code, live connected-clients
+  list). Android onboarding page at `/setup`, cert download at `/cert`,
+  health check at `/check`.
+- JSON API:
+  - `/__easy_charles_api/sessions[?host=..&method=..&status=..&path=..]`
+  - `/__easy_charles_api/sessions/<id>`
+  - `/__easy_charles_api/export?format=json|har`
+  - `/__easy_charles_api/status` — JSON snapshot of proxy address, cert
+    URL, allowlist, and connected clients (polled by the WebUI every 2s).
+  - `/__easy_charles_api/qr?text=<url>&scale=<1-20>` — SVG QR code for
+    arbitrary text; used by the WebUI to render the cert-download QR.
 - Unit tests cover pure helpers (`util`, `addr`, `time`, query parsing,
   storage, exporters) and the upstream CONNECT connector (including an
   end-to-end tunnel test against a fake proxy)
@@ -109,7 +141,7 @@ What is **not** implemented yet (tracked in `docs/architecture.md`):
 - **breakpoints** before forwarding
 - on-disk **persistence** (the `SessionStore` trait is in place, but only an
   in-memory implementation exists)
-- QR code / curl export / favorites
+- curl export / favorites
 - websocket inspection, throttling, rewrite rules
 
 ## Development
