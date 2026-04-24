@@ -52,6 +52,9 @@ enum Command {
         ///   --listen 0.0.0.0:8888 --allow-client lan
         #[arg(long = "allow-client", value_name = "SPEC")]
         allow_client: Vec<String>,
+        /// Do NOT open the WebUI in the default browser after startup.
+        #[arg(long = "no-open", default_value_t = false)]
+        no_open: bool,
     },
     Cert {
         #[command(subcommand)]
@@ -120,7 +123,8 @@ async fn main() -> Result<()> {
             listen,
             upstream_proxy,
             allow_client,
-        } => start_command(listen, upstream_proxy, allow_client).await,
+            no_open,
+        } => start_command(listen, upstream_proxy, allow_client, no_open).await,
         Command::Cert { command } => cert_command(command),
         Command::Sessions { command } => sessions_command(command).await,
     }
@@ -130,6 +134,7 @@ async fn start_command(
     listen: String,
     upstream_proxy: Option<String>,
     allow_client: Vec<String>,
+    no_open: bool,
 ) -> Result<()> {
     let upstream_proxy = upstream_proxy
         .map(|raw| UpstreamProxyConfig::parse(&raw).map_err(|error| anyhow!(error)))
@@ -218,17 +223,24 @@ async fn start_command(
         for addr in &lan_hint {
             println!("  - {addr}");
         }
-    } else if allowlist_summary.is_empty() && !runtime.is_loopback_only() {
-        println!();
-        println!(
-            "tip: every Mac app configured to use this proxy will also be recorded. \
-             To capture only your phone (or another LAN device), add e.g."
-        );
-        println!("     --allow-client lan");
-        println!("     --allow-client 192.168.31.42");
     }
 
-    runtime.run().await
+    let primary_for_browser = suggested.first().cloned();
+    runtime
+        .run_with_ready(move |_local_addr| {
+            if no_open {
+                return;
+            }
+            let Some(addr) = primary_for_browser else {
+                return;
+            };
+            let url = format!("http://{addr}/app");
+            match webbrowser::open(&url) {
+                Ok(_) => println!("opening {url} in your default browser (use --no-open to skip)"),
+                Err(error) => eprintln!("could not open browser ({error}); visit {url} manually"),
+            }
+        })
+        .await
 }
 
 fn listen_port(listen: &str) -> &str {
