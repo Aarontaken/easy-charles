@@ -115,7 +115,6 @@ where
     /// Record a proxied request from `ip`. Returns the resulting
     /// onboarding record, or `None` if `ip` is loopback (we ignore
     /// the local WebUI's own traffic).
-    #[allow(dead_code)] // TODO(task5/8): remove once consumers land
     pub(crate) fn record_request_from(&self, ip: IpAddr) -> Option<RecordOutcome> {
         self.clients.record_request(ip)
     }

@@ -73,6 +73,15 @@ where
         );
     }
 
+    if let Some(outcome) = runtime.record_request_from(client_addr.ip()) {
+        if outcome.is_new {
+            eprintln!(
+                "client connected: {} (first request)",
+                outcome.record.ip
+            );
+        }
+    }
+
     let started_at = Instant::now();
     let request_id = Uuid::new_v4().to_string();
 
