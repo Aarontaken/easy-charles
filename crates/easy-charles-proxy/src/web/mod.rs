@@ -34,8 +34,9 @@ pub(crate) fn is_local_path(path: &str) -> bool {
             | "/app"
             | "/cert"
             | "/check"
-            | "/__easy_charles_api/sessions"
             | "/__easy_charles_api/export"
+            | "/__easy_charles_api/qr"
+            | "/__easy_charles_api/sessions"
     ) || path.starts_with("/__easy_charles_api/sessions/")
 }
 
@@ -58,6 +59,7 @@ where
         (Method::GET, "/cert") => Ok(api::cert(runtime)),
         (Method::GET, "/__easy_charles_api/sessions") => api::sessions(runtime, &query),
         (Method::GET, "/__easy_charles_api/export") => api::export(runtime, &query),
+        (Method::GET, "/__easy_charles_api/qr") => api::qr(&query),
         (Method::GET, _) if path.starts_with("/__easy_charles_api/sessions/") => {
             let id = path.trim_start_matches("/__easy_charles_api/sessions/");
             Ok(api::session_detail(runtime, id))

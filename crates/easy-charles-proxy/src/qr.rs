@@ -5,7 +5,6 @@ use qrcode::QrCode;
 
 /// Render `text` as a minimal SVG QR code. `module_size` controls the
 /// per-cell pixel size; 6 is a reasonable default for phone scanning.
-#[allow(dead_code)]
 pub fn render_svg(text: &str, module_size: u32) -> Result<String, qrcode::types::QrError> {
     let code = QrCode::new(text)?;
     Ok(code
