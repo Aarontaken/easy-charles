@@ -27,6 +27,7 @@ use tokio::signal;
 
 use crate::addr::{detected_lan_endpoints, is_loopback_listen, suggested_access_addresses};
 use crate::cert::CertAuthority;
+use crate::clients::{ClientRecord, ClientRegistry, RecordOutcome};
 use crate::connect::handle_connect;
 use crate::fdlimit;
 use crate::upstream::MaybeProxyConnector;
@@ -50,6 +51,7 @@ where
     /// we log "rejected client X" once per address instead of spamming
     /// stdout when a Mac app keeps retrying.
     pub(crate) reported_denials: Arc<Mutex<HashSet<IpAddr>>>,
+    pub(crate) clients: Arc<ClientRegistry>,
 }
 
 impl<S> Clone for ProxyRuntime<S>
@@ -63,6 +65,7 @@ where
             cert_authority: self.cert_authority.clone(),
             client: self.client.clone(),
             reported_denials: self.reported_denials.clone(),
+            clients: self.clients.clone(),
         }
     }
 }
@@ -89,6 +92,7 @@ where
             cert_authority,
             client,
             reported_denials: Arc::new(Mutex::new(HashSet::new())),
+            clients: Arc::new(ClientRegistry::new()),
         })
     }
 
@@ -106,6 +110,23 @@ where
             Err(poisoned) => poisoned.into_inner(),
         };
         set.insert(client)
+    }
+
+    /// Record a proxied request from `ip`. Returns the resulting
+    /// onboarding record, or `None` if `ip` is loopback (we ignore
+    /// the local WebUI's own traffic).
+    #[allow(dead_code)] // TODO(task5/8): remove once consumers land
+    pub(crate) fn record_request_from(&self, ip: IpAddr) -> Option<RecordOutcome> {
+        self.clients.record_request(ip)
+    }
+
+    #[allow(dead_code)] // TODO(task5/8): remove once consumers land
+    pub(crate) fn record_cert_downloaded_by(&self, ip: IpAddr) -> Option<RecordOutcome> {
+        self.clients.record_cert_download(ip)
+    }
+
+    pub fn client_overview(&self) -> Vec<ClientRecord> {
+        self.clients.snapshot()
     }
 
     pub fn cert_pem(&self) -> &str {
@@ -178,6 +199,16 @@ where
     }
 
     pub async fn run(self) -> Result<()> {
+        self.run_with_ready(|_| {}).await
+    }
+
+    /// Same as [`run`] but invokes `on_ready` exactly once after the
+    /// listener has bound successfully. Used by the CLI to open the
+    /// WebUI in the user's default browser at the right moment.
+    pub async fn run_with_ready<F>(self, on_ready: F) -> Result<()>
+    where
+        F: FnOnce(SocketAddr) + Send + 'static,
+    {
         match fdlimit::ensure_min_open_files() {
             Ok(limit) if limit > 0 => {
                 eprintln!("file descriptor limit: {limit}");
@@ -198,6 +229,7 @@ where
             .await
             .with_context(|| format!("failed to bind {}", self.config.listen_addr))?;
         let local_addr = listener.local_addr()?;
+        on_ready(local_addr);
         let runtime = Arc::new(self);
 
         loop {
