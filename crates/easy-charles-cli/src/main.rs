@@ -140,10 +140,23 @@ async fn start_command(
         .map(|raw| ClientMatcher::parse(raw).map_err(|error| anyhow!(error)))
         .collect::<Result<Vec<_>>>()?;
 
+    // Friendly default: when the proxy listens on a LAN-reachable address but
+    // the user didn't pass --allow-client, restrict it to RFC1918 LAN clients
+    // automatically. The local web UI bypass still applies, so the operator
+    // never locks themselves out, and Mac-side noise stops drowning the
+    // session list.
+    let auto_lan = client_allowlist.is_empty()
+        && !easy_charles_core::config::is_listen_loopback_only(&listen);
+    let client_allowlist = if auto_lan {
+        vec![ClientMatcher::Lan]
+    } else {
+        client_allowlist
+    };
+
     let config = ProxyConfig {
         listen_addr: listen.clone(),
         upstream_proxy: upstream_proxy.clone(),
-        client_allowlist,
+        client_allowlist: client_allowlist.clone(),
         ..ProxyConfig::default()
     };
     let store = Arc::new(MemorySessionStore::new(config.max_sessions));
@@ -165,7 +178,12 @@ async fn start_command(
     }
 
     if !allowlist_summary.is_empty() {
-        println!("only forwarding traffic from clients matching:");
+        let label = if auto_lan {
+            "automatically restricting to LAN clients (override with --allow-client):"
+        } else {
+            "only forwarding traffic from clients matching:"
+        };
+        println!("{label}");
         for rule in &allowlist_summary {
             println!("  - {rule}");
         }
