@@ -20,6 +20,7 @@ mod cert;
 mod connect;
 mod fdlimit;
 mod forward;
+mod qr;
 mod runtime;
 mod time;
 mod upstream;
