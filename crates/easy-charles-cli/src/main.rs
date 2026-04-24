@@ -23,7 +23,7 @@ use rustls::crypto::ring;
 #[command(about = "A small Android-first debugging proxy")]
 struct Cli {
     #[command(subcommand)]
-    command: Command,
+    command: Option<Command>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -118,7 +118,14 @@ async fn main() -> Result<()> {
 
     let cli = Cli::parse();
 
-    match cli.command {
+    let command = cli.command.unwrap_or(Command::Start {
+        listen: "0.0.0.0:8888".to_string(),
+        upstream_proxy: None,
+        allow_client: Vec::new(),
+        no_open: false,
+    });
+
+    match command {
         Command::Start {
             listen,
             upstream_proxy,
