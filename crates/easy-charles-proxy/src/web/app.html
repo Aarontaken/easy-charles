@@ -292,9 +292,11 @@
         quickEl.hidden = false;
         quickProxyEl.textContent = data.primary_address;
         if (data.qr_url !== lastQrUrl) {
-          lastQrUrl = data.qr_url;
-          const svg = await fetch(data.qr_url, { cache: "no-store" }).then((r) => r.text());
-          quickQrEl.innerHTML = svg;
+          const qrResponse = await fetch(data.qr_url, { cache: "no-store" });
+          if (qrResponse.ok) {
+            quickQrEl.innerHTML = await qrResponse.text();
+            lastQrUrl = data.qr_url;
+          }
         }
         if (!data.clients?.length) {
           quickClientsEl.innerHTML = `<div class="waiting">⏳ 等待手机连接…（设代理 + 装证书后这里会自动出现）</div>`;
