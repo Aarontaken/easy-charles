@@ -67,6 +67,15 @@ where
             )))?);
     }
 
+    if let Some(outcome) = runtime.record_request_from(client_addr.ip()) {
+        if outcome.is_new {
+            eprintln!(
+                "client connected: {} (CONNECT {authority})",
+                outcome.record.ip
+            );
+        }
+    }
+
     // Per RFC 7231 we have to accept the CONNECT before the client will
     // start the TLS handshake. The actual interception happens in a
     // background task once the connection is upgraded.
