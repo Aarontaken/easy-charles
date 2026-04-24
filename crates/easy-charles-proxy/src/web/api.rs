@@ -88,6 +88,65 @@ pub(super) fn qr(query: &str) -> Result<Response<ProxyBody>> {
     super::response(StatusCode::OK, "image/svg+xml; charset=utf-8", svg)
 }
 
+pub(super) fn status<S>(
+    runtime: &Arc<ProxyRuntime<S>>,
+    local_addr: SocketAddr,
+) -> Result<Response<ProxyBody>>
+where
+    S: SessionStore + 'static,
+{
+    let proxy_addresses = runtime.suggested_bind_addresses();
+    let primary = proxy_addresses
+        .iter()
+        .find(|addr| !addr.starts_with("127.0.0.1") && !addr.starts_with("[::1"))
+        .cloned()
+        .or_else(|| proxy_addresses.first().cloned())
+        .unwrap_or_else(|| local_addr.to_string());
+    let cert_url = format!("http://{primary}/cert");
+    let qr_url = format!(
+        "/__easy_charles_api/qr?text={}",
+        crate::web::api::url_encode(&cert_url)
+    );
+    let clients: Vec<_> = runtime
+        .client_overview()
+        .into_iter()
+        .map(|rec| {
+            json!({
+                "ip": rec.ip,
+                "first_seen_unix": rec.first_seen_unix,
+                "last_seen_unix": rec.last_seen_unix,
+                "request_count": rec.request_count,
+                "cert_downloaded": rec.cert_downloaded,
+            })
+        })
+        .collect();
+    let body = serde_json::to_string_pretty(&json!({
+        "proxy_addresses": proxy_addresses,
+        "primary_address": primary,
+        "cert_url": cert_url,
+        "qr_url": qr_url,
+        "allowlist": runtime.client_allowlist_summary(),
+        "loopback_only": runtime.is_loopback_only(),
+        "clients": clients,
+    }))?;
+    super::response(StatusCode::OK, "application/json; charset=utf-8", body)
+}
+
+/// Minimal URL encoder so `/qr?text=...` round-trips http URLs without
+/// pulling in `percent-encoding`. Public to this module only.
+pub(super) fn url_encode(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char);
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
 fn parse_session_filter(query: &str) -> SessionFilter {
     SessionFilter {
         host: query_param(query, "host"),
@@ -192,5 +251,14 @@ mod tests {
             .to_str()
             .unwrap();
         assert!(ct.starts_with("image/svg+xml"), "got {ct}");
+    }
+
+    #[test]
+    fn url_encoder_roundtrips_safe_and_escapes_others() {
+        assert_eq!(url_encode("AZaz09-_.~"), "AZaz09-_.~");
+        assert_eq!(
+            url_encode("http://192.168.0.1:8888/cert"),
+            "http%3A%2F%2F192.168.0.1%3A8888%2Fcert"
+        );
     }
 }
