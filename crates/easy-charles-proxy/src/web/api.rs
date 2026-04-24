@@ -70,6 +70,24 @@ where
     super::response(StatusCode::OK, "application/json; charset=utf-8", body)
 }
 
+pub(super) fn qr(query: &str) -> Result<Response<ProxyBody>> {
+    let target = query_param(query, "text").unwrap_or_default();
+    if target.is_empty() {
+        return super::response(
+            StatusCode::BAD_REQUEST,
+            "text/plain; charset=utf-8",
+            "missing ?text= query parameter",
+        );
+    }
+    let scale = query_param(query, "scale")
+        .and_then(|raw| raw.parse::<u32>().ok())
+        .filter(|n| (1..=20).contains(n))
+        .unwrap_or(6);
+    let svg = crate::qr::render_svg(&target, scale)
+        .map_err(|err| anyhow::anyhow!("qr render failed: {err}"))?;
+    super::response(StatusCode::OK, "image/svg+xml; charset=utf-8", svg)
+}
+
 fn parse_session_filter(query: &str) -> SessionFilter {
     SessionFilter {
         host: query_param(query, "host"),
@@ -128,6 +146,7 @@ fn percent_decode(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use http::header::CONTENT_TYPE;
 
     #[test]
     fn parses_session_filter_from_query() {
@@ -154,5 +173,24 @@ mod tests {
     fn ignores_invalid_status_code() {
         let filter = parse_session_filter("status=not-a-number");
         assert!(filter.status_code.is_none());
+    }
+
+    #[test]
+    fn qr_endpoint_rejects_empty_text() {
+        let response = qr("scale=6").expect("response built");
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[test]
+    fn qr_endpoint_serves_svg() {
+        let response = qr("text=http%3A%2F%2F192.168.31.10%3A8888%2Fcert").expect("response built");
+        assert_eq!(response.status(), StatusCode::OK);
+        let ct = response
+            .headers()
+            .get(CONTENT_TYPE)
+            .unwrap()
+            .to_str()
+            .unwrap();
+        assert!(ct.starts_with("image/svg+xml"), "got {ct}");
     }
 }
