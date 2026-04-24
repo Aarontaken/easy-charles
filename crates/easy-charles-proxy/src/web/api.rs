@@ -19,10 +19,19 @@ pub(super) fn check(local_addr: SocketAddr) -> Result<Response<ProxyBody>> {
     super::response(StatusCode::OK, "application/json; charset=utf-8", body)
 }
 
-pub(super) fn cert<S>(runtime: &Arc<ProxyRuntime<S>>) -> Response<ProxyBody>
+pub(super) fn cert<S>(
+    runtime: &Arc<ProxyRuntime<S>>,
+    client_addr: SocketAddr,
+) -> Response<ProxyBody>
 where
     S: SessionStore + 'static,
 {
+    if let Some(outcome) = runtime.record_cert_downloaded_by(client_addr.ip()) {
+        eprintln!(
+            "cert downloaded by {} ({} requests so far)",
+            outcome.record.ip, outcome.record.request_count
+        );
+    }
     super::response(
         StatusCode::OK,
         "application/x-pem-file",

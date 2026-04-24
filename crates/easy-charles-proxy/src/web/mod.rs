@@ -45,6 +45,7 @@ pub(crate) async fn handle_local_request<S>(
     runtime: &Arc<ProxyRuntime<S>>,
     request: Request<Incoming>,
     local_addr: SocketAddr,
+    client_addr: SocketAddr,
 ) -> Result<Response<ProxyBody>>
 where
     S: SessionStore + 'static,
@@ -57,7 +58,7 @@ where
         (Method::GET, "/setup") => Ok(setup::render(local_addr)),
         (Method::GET, "/app") => Ok(app::render(local_addr)),
         (Method::GET, "/check") => api::check(local_addr),
-        (Method::GET, "/cert") => Ok(api::cert(runtime)),
+        (Method::GET, "/cert") => Ok(api::cert(runtime, client_addr)),
         (Method::GET, "/__easy_charles_api/sessions") => api::sessions(runtime, &query),
         (Method::GET, "/__easy_charles_api/export") => api::export(runtime, &query),
         (Method::GET, "/__easy_charles_api/qr") => api::qr(&query),

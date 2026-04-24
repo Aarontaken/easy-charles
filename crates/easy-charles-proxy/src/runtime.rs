@@ -119,7 +119,6 @@ where
         self.clients.record_request(ip)
     }
 
-    #[allow(dead_code)] // TODO(task5/8): remove once consumers land
     pub(crate) fn record_cert_downloaded_by(&self, ip: IpAddr) -> Option<RecordOutcome> {
         self.clients.record_cert_download(ip)
     }
@@ -323,7 +322,7 @@ where
     S: SessionStore + 'static,
 {
     if is_local_request(&request) {
-        return web::handle_local_request(&runtime, request, local_addr).await;
+        return web::handle_local_request(&runtime, request, local_addr, client_addr).await;
     }
 
     if request.method() == Method::CONNECT {
