@@ -70,13 +70,16 @@ impl Session {
 /// Server-side filter applied when listing sessions.
 ///
 /// All fields are optional and combine with logical AND. Strings match
-/// case-insensitively as substrings; `status_code` matches exactly.
+/// case-insensitively as substrings; `status_code` matches exactly;
+/// `client_ips` empty == no device filter, otherwise OR over the listed
+/// IPs (matched against the IP portion of `Session::client_addr`).
 #[derive(Debug, Clone, Default)]
 pub struct SessionFilter {
     pub host: Option<String>,
     pub method: Option<String>,
     pub status_code: Option<u16>,
     pub path_contains: Option<String>,
+    pub client_ips: Vec<String>,
 }
 
 impl SessionFilter {
@@ -85,6 +88,7 @@ impl SessionFilter {
             && self.method.is_none()
             && self.status_code.is_none()
             && self.path_contains.is_none()
+            && self.client_ips.is_empty()
     }
 
     pub fn matches(&self, session: &Session) -> bool {
@@ -105,6 +109,16 @@ impl SessionFilter {
         }
         if let Some(ref path) = self.path_contains {
             if !session.path.to_lowercase().contains(&path.to_lowercase()) {
+                return false;
+            }
+        }
+        if !self.client_ips.is_empty() {
+            let session_ip = session
+                .client_addr
+                .rsplit_once(':')
+                .map(|(host, _port)| host)
+                .unwrap_or(session.client_addr.as_str());
+            if !self.client_ips.iter().any(|ip| ip == session_ip) {
                 return false;
             }
         }

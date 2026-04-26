@@ -174,6 +174,7 @@ mod tests {
             method: Some("get".to_string()),
             status_code: Some(200),
             path_contains: None,
+            client_ips: vec![],
         });
         assert_eq!(combined.len(), 2);
     }
@@ -188,5 +189,29 @@ mod tests {
         let summaries = store.list();
         assert_eq!(summaries.len(), 1);
         assert_eq!(summaries[0].client_addr, "192.168.31.55:51328");
+    }
+
+    #[test]
+    fn list_filtered_applies_client_ips() {
+        let store = MemorySessionStore::new(10);
+        let mut s1 = session_with("1", "GET", "api.example.com", "/a", Some(200));
+        s1.client_addr = "192.168.31.55:51328".to_string();
+        let mut s2 = session_with("2", "GET", "api.example.com", "/b", Some(200));
+        s2.client_addr = "192.168.31.42:51400".to_string();
+        let mut s3 = session_with("3", "GET", "api.example.com", "/c", Some(200));
+        s3.client_addr = "192.168.31.99:51500".to_string();
+        store.insert(s1);
+        store.insert(s2);
+        store.insert(s3);
+
+        let two = store.list_filtered(&SessionFilter {
+            client_ips: vec!["192.168.31.55".to_string(), "192.168.31.99".to_string()],
+            ..Default::default()
+        });
+        let ids: Vec<_> = two.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, vec!["3", "1"]);
+
+        let empty_filter_returns_all = store.list_filtered(&SessionFilter::default());
+        assert_eq!(empty_filter_returns_all.len(), 3);
     }
 }

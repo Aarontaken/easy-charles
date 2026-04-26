@@ -175,6 +175,7 @@ fn parse_session_filter(query: &str) -> SessionFilter {
         method: query_param(query, "method"),
         status_code: query_param(query, "status").and_then(|value| value.parse().ok()),
         path_contains: query_param(query, "path"),
+        client_ips: vec![],
     }
 }
 
