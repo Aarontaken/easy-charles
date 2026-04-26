@@ -152,6 +152,10 @@ where
         self.store.list_filtered(filter)
     }
 
+    pub fn clear_sessions(&self) -> usize {
+        self.store.clear()
+    }
+
     pub fn get_session(&self, id: &str) -> Option<Session> {
         self.store.get(id)
     }
@@ -346,4 +350,111 @@ fn is_local_request(request: &Request<Incoming>) -> bool {
         return false;
     }
     web::is_local_path(request.uri().path())
+}
+
+#[cfg(test)]
+pub(crate) mod test_helpers {
+    use super::*;
+    use easy_charles_core::config::ProxyConfig;
+    use easy_charles_core::model::{BodyPreview, Session};
+    use easy_charles_core::storage::MemorySessionStore;
+    use std::sync::{Arc, Once};
+
+    /// Install the rustls process-wide crypto provider exactly once.
+    /// In production this is done in `main()`; tests don't go through
+    /// `main`, so we install it lazily here. `install_default` is a
+    /// one-shot global so we guard it with `Once` to keep parallel
+    /// tests from racing.
+    fn ensure_crypto_provider() {
+        static INIT: Once = Once::new();
+        INIT.call_once(|| {
+            let _ = rustls::crypto::ring::default_provider().install_default();
+        });
+    }
+
+    /// Wrapper that owns a `ProxyRuntime` together with the temporary
+    /// `data_dir` it was built against. The `TempDir` is dropped (and
+    /// the directory recursively removed) when the test's binding goes
+    /// out of scope — this is what keeps `/tmp` clean across runs.
+    /// `Deref` to `ProxyRuntime` keeps call sites unchanged.
+    pub(crate) struct TestRuntime {
+        pub runtime: ProxyRuntime<MemorySessionStore>,
+        _tempdir: tempfile::TempDir,
+    }
+
+    impl std::ops::Deref for TestRuntime {
+        type Target = ProxyRuntime<MemorySessionStore>;
+        fn deref(&self) -> &Self::Target {
+            &self.runtime
+        }
+    }
+
+    /// Build a real `ProxyRuntime<MemorySessionStore>` for unit tests.
+    /// Each call gets a fresh temp `data_dir` so concurrent tests don't
+    /// race on certificate generation or step on each other's CA files.
+    pub(crate) fn test_runtime() -> TestRuntime {
+        ensure_crypto_provider();
+        let tempdir = tempfile::tempdir().expect("tempdir");
+        let config = ProxyConfig {
+            data_dir: tempdir.path().to_path_buf(),
+            ..Default::default()
+        };
+        let store = Arc::new(MemorySessionStore::new(100));
+        let runtime = ProxyRuntime::new(config, store).expect("test runtime built");
+        TestRuntime {
+            runtime,
+            _tempdir: tempdir,
+        }
+    }
+
+    /// Construct a minimal `Session` for tests that need a fixture in
+    /// the store. Shared across `runtime`, `web::api`, and any other
+    /// proxy-crate test that needs a quick session.
+    pub(crate) fn mk_session(id: &str) -> Session {
+        Session {
+            id: id.to_string(),
+            started_at: "2026-04-26T00:00:00Z".into(),
+            duration_ms: Some(1),
+            client_addr: "127.0.0.1:1".into(),
+            scheme: "http".into(),
+            method: "GET".into(),
+            host: "h".into(),
+            port: 80,
+            path: "/".into(),
+            status_code: Some(200),
+            request_headers: vec![],
+            request_body_preview: BodyPreview {
+                size: 0,
+                truncated: false,
+                is_binary: false,
+                summary: String::new(),
+                text: String::new(),
+            },
+            response_headers: vec![],
+            response_body_preview: BodyPreview {
+                size: 0,
+                truncated: false,
+                is_binary: false,
+                summary: String::new(),
+                text: String::new(),
+            },
+            error: None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clear_sessions_returns_count_and_empties_store() {
+        let runtime = test_helpers::test_runtime();
+        runtime.store.insert(test_helpers::mk_session("a"));
+        runtime.store.insert(test_helpers::mk_session("b"));
+
+        let cleared = runtime.clear_sessions();
+        assert_eq!(cleared, 2);
+        assert!(runtime.list_sessions().is_empty());
+    }
 }
