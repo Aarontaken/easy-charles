@@ -35,6 +35,7 @@ pub(crate) fn is_local_path(path: &str) -> bool {
             | "/cert"
             | "/check"
             | "/__easy_charles_api/sessions"
+            | "/__easy_charles_api/devices"
             | "/__easy_charles_api/export"
             | "/__easy_charles_api/qr"
             | "/__easy_charles_api/status"
@@ -60,6 +61,8 @@ where
         (Method::GET, "/check") => api::check(local_addr),
         (Method::GET, "/cert") => Ok(api::cert(runtime, client_addr)),
         (Method::GET, "/__easy_charles_api/sessions") => api::sessions(runtime, &query),
+        (Method::DELETE, "/__easy_charles_api/sessions") => api::clear_sessions(runtime),
+        (Method::GET, "/__easy_charles_api/devices") => api::devices(runtime),
         (Method::GET, "/__easy_charles_api/export") => api::export(runtime, &query),
         (Method::GET, "/__easy_charles_api/qr") => api::qr(&query),
         (Method::GET, "/__easy_charles_api/status") => api::status(runtime, local_addr),

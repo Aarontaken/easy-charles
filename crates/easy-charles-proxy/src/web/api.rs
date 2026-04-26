@@ -63,6 +63,43 @@ where
     super::response(StatusCode::OK, "application/json; charset=utf-8", body)
 }
 
+pub(super) fn clear_sessions<S>(runtime: &Arc<ProxyRuntime<S>>) -> Result<Response<ProxyBody>>
+where
+    S: SessionStore + 'static,
+{
+    let cleared = runtime.clear_sessions();
+    let body = serde_json::to_string(&json!({ "cleared": cleared }))?;
+    super::response(StatusCode::OK, "application/json; charset=utf-8", body)
+}
+
+pub(super) fn devices<S>(runtime: &Arc<ProxyRuntime<S>>) -> Result<Response<ProxyBody>>
+where
+    S: SessionStore + 'static,
+{
+    let devices: Vec<_> = runtime
+        .client_overview()
+        .into_iter()
+        .map(|rec| {
+            json!({
+                // Normalize IPv6 to bracketed form (`[::1]`) so the string the
+                // frontend sees and echoes back via `?device=` matches the host
+                // portion that the server's filter extracts from a bracketed
+                // SocketAddr like `[::1]:54321`. IPv4 stays unbracketed.
+                "ip": match rec.ip.parse::<std::net::IpAddr>() {
+                    Ok(std::net::IpAddr::V6(_)) => format!("[{}]", rec.ip),
+                    _ => rec.ip.clone(),
+                },
+                "first_seen_unix": rec.first_seen_unix,
+                "last_seen_unix": rec.last_seen_unix,
+                "request_count": rec.request_count,
+                "cert_downloaded": rec.cert_downloaded,
+            })
+        })
+        .collect();
+    let body = serde_json::to_string_pretty(&json!({ "devices": devices }))?;
+    super::response(StatusCode::OK, "application/json; charset=utf-8", body)
+}
+
 pub(super) fn session_detail<S>(runtime: &Arc<ProxyRuntime<S>>, id: &str) -> Response<ProxyBody>
 where
     S: SessionStore + 'static,
@@ -353,5 +390,57 @@ mod tests {
             url_encode("http://192.168.0.1:8888/cert"),
             "http%3A%2F%2F192.168.0.1%3A8888%2Fcert"
         );
+    }
+
+    #[tokio::test]
+    async fn clear_sessions_returns_count_json() {
+        use crate::runtime::test_helpers::{mk_session, test_runtime};
+        use http_body_util::BodyExt;
+        use std::sync::Arc;
+
+        let test = test_runtime();
+        let runtime = Arc::new(test.runtime);
+        runtime.store.insert(mk_session("a"));
+        runtime.store.insert(mk_session("b"));
+
+        let response = clear_sessions(&runtime).expect("response built");
+        assert_eq!(response.status(), StatusCode::OK);
+        let ct = response
+            .headers()
+            .get(CONTENT_TYPE)
+            .unwrap()
+            .to_str()
+            .unwrap();
+        assert!(ct.starts_with("application/json"), "got {ct}");
+
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        let parsed: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(parsed["cleared"], serde_json::json!(2));
+        assert!(runtime.list_sessions().is_empty());
+    }
+
+    #[tokio::test]
+    async fn devices_endpoint_returns_json_array() {
+        use crate::runtime::test_helpers::test_runtime;
+        use http_body_util::BodyExt;
+        use std::sync::Arc;
+
+        let test = test_runtime();
+        let runtime = Arc::new(test.runtime);
+
+        let response = devices(&runtime).expect("response built");
+        assert_eq!(response.status(), StatusCode::OK);
+        let ct = response
+            .headers()
+            .get(CONTENT_TYPE)
+            .unwrap()
+            .to_str()
+            .unwrap();
+        assert!(ct.starts_with("application/json"), "got {ct}");
+
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        let parsed: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(parsed["devices"].is_array());
+        assert_eq!(parsed["devices"].as_array().unwrap().len(), 0);
     }
 }
