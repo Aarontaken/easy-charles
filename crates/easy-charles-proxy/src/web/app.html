@@ -1,506 +1,869 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>easy-charles</title>
   <style>
     :root {
-      --bg: #f3efe7;
-      --panel: rgba(255,255,255,0.84);
-      --panel-strong: #fffdf8;
-      --line: rgba(59, 43, 24, 0.12);
-      --text: #1f2937;
-      --muted: #6b7280;
-      --accent: #b45309;
-      --accent-soft: rgba(180, 83, 9, 0.12);
-      --ok: #166534;
-      --error: #b91c1c;
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --surface-2: #fafafa;
+      --border: #e5e7eb;
+      --border-soft: #f1f5f9;
+      --text: #0f172a;
+      --muted: #64748b;
+      --accent: #2563eb;
+      --accent-soft: #eff6ff;
+      --ok: #16a34a;
+      --warn: #ea580c;
+      --err: #dc2626;
+      --info: #2563eb;
+      --code-bg: #f1f5f9;
+      --code-fg: #0f172a;
+      --row-active: #eff6ff;
+      --row-active-bar: #2563eb;
+    }
+    [data-theme="dark"] {
+      --bg: #0f172a;
+      --surface: #0b1220;
+      --surface-2: #111a2c;
+      --border: #1e293b;
+      --border-soft: #1e293b;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #3b82f6;
+      --accent-soft: rgba(59,130,246,0.15);
+      --ok: #22c55e;
+      --warn: #fb923c;
+      --err: #f87171;
+      --info: #60a5fa;
+      --code-bg: #020617;
+      --code-fg: #a5b4fc;
+      --row-active: rgba(59,130,246,0.15);
+      --row-active-bar: #3b82f6;
     }
     * { box-sizing: border-box; }
+    html, body { height: 100%; }
     body {
       margin: 0;
-      font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
       color: var(--text);
-      background:
-        radial-gradient(circle at top left, rgba(251,191,36,0.18), transparent 32%),
-        linear-gradient(180deg, #f8f5ef 0%, #efe8de 100%);
-      min-height: 100vh;
-    }
-    .shell {
-      display: grid;
-      grid-template-columns: 380px 1fr;
-      min-height: 100vh;
-    }
-    .sidebar, .detail { padding: 24px; }
-    .sidebar {
-      border-right: 1px solid var(--line);
-      background: rgba(255, 251, 245, 0.72);
-      backdrop-filter: blur(12px);
-    }
-    .detail { background: rgba(248, 244, 236, 0.55); }
-    .card {
-      background: var(--panel);
-      border: 1px solid var(--line);
-      border-radius: 18px;
-      box-shadow: 0 12px 40px rgba(62, 39, 19, 0.08);
-    }
-    .hero { padding: 18px; margin-bottom: 16px; }
-    .hero h1 { margin: 0 0 6px; font-size: 26px; }
-    .hero p { margin: 0; color: var(--muted); }
-    .toolbar { display: grid; gap: 10px; padding: 16px; margin-bottom: 16px; }
-    .toolbar-row { display: flex; gap: 10px; align-items: center; }
-    input {
-      width: 100%;
-      border: 1px solid var(--line);
-      border-radius: 12px;
-      padding: 11px 12px;
-      font: inherit;
-      background: #fff;
-    }
-    button, .link {
-      border: 0;
-      border-radius: 12px;
-      padding: 10px 14px;
-      font: inherit;
-      cursor: pointer;
-      background: var(--accent);
-      color: white;
-      text-decoration: none;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-    }
-    .link.secondary, button.secondary {
-      background: var(--accent-soft);
-      color: var(--accent);
-    }
-    .session-list {
-      display: grid;
-      gap: 10px;
-      max-height: calc(100vh - 260px);
-      overflow: auto;
-      padding-right: 4px;
-    }
-    .session-item {
-      padding: 14px;
-      border: 1px solid var(--line);
-      border-radius: 16px;
-      background: var(--panel-strong);
-      cursor: pointer;
-      transition: transform .12s ease, border-color .12s ease, background .12s ease;
-    }
-    .session-item:hover {
-      transform: translateY(-1px);
-      border-color: rgba(180, 83, 9, 0.34);
-    }
-    .session-item.active {
-      background: #fff7ed;
-      border-color: rgba(180, 83, 9, 0.55);
-    }
-    .session-top, .meta {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-    }
-    .session-top strong {
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-    .badge {
-      font-size: 12px;
-      padding: 4px 8px;
-      border-radius: 999px;
-      background: rgba(31, 41, 55, 0.08);
-      color: var(--muted);
-      flex: none;
-    }
-    .badge.ok { background: rgba(22, 101, 52, 0.12); color: var(--ok); }
-    .badge.error { background: rgba(185, 28, 28, 0.12); color: var(--error); }
-    .path {
-      margin: 8px 0 10px;
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: 12px;
-      color: var(--muted);
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-    .meta { font-size: 12px; color: var(--muted); }
-    .detail-grid { display: grid; gap: 16px; }
-    .detail-card { padding: 18px; }
-    .detail-header {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 12px;
-      align-items: center;
-      justify-content: space-between;
-      margin-bottom: 16px;
-    }
-    .detail-header h2 { margin: 0; font-size: 22px; }
-    .kv {
-      display: grid;
-      grid-template-columns: 140px 1fr;
-      gap: 10px 14px;
-      font-size: 14px;
-    }
-    .kv div:nth-child(odd) { color: var(--muted); }
-    .two-col {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 16px;
-    }
-    .block-title {
-      margin: 0 0 10px;
-      font-size: 14px;
-      text-transform: uppercase;
-      letter-spacing: .08em;
-      color: var(--muted);
-    }
-    .body-meta { margin: 0 0 10px; font-size: 12px; color: var(--muted); }
-    pre {
-      margin: 0;
-      white-space: pre-wrap;
-      word-break: break-word;
-      font-size: 12px;
-      line-height: 1.55;
-      padding: 14px;
-      border-radius: 14px;
-      background: #1f2937;
-      color: #f9fafb;
-      overflow: auto;
-      min-height: 84px;
-    }
-    .empty {
-      display: grid;
-      place-items: center;
-      min-height: calc(100vh - 48px);
-      text-align: center;
-      color: var(--muted);
-    }
-    .status { font-size: 13px; color: var(--muted); }
-    .quick {
-      padding: 18px;
-      margin-bottom: 16px;
-      display: grid;
-      grid-template-columns: 180px 1fr;
-      gap: 18px;
-      align-items: center;
-    }
-    .quick.collapsed { grid-template-columns: 1fr; }
-    .quick-qr { width: 180px; height: 180px; background: #fff; border-radius: 14px; padding: 8px; box-shadow: 0 4px 14px rgba(31,41,55,0.08); }
-    .quick-qr svg { width: 100%; height: 100%; }
-    .quick h2 { margin: 0 0 6px; font-size: 18px; }
-    .quick p { margin: 0 0 8px; color: var(--muted); font-size: 13px; }
-    .quick code { background: var(--accent-soft); color: var(--accent); padding: 2px 6px; border-radius: 6px; font-size: 13px; }
-    .quick-toggle { background: transparent; color: var(--muted); padding: 6px 10px; border: 1px solid var(--line); }
-    .clients { display: grid; gap: 6px; margin-top: 10px; }
-    .client {
-      display: flex; justify-content: space-between; align-items: center;
-      padding: 8px 12px; border-radius: 10px;
-      background: rgba(22, 101, 52, 0.08); color: var(--ok);
+      background: var(--bg);
       font-size: 13px;
     }
-    .client.no-cert { background: rgba(180, 83, 9, 0.10); color: var(--accent); }
-    .client small { color: inherit; opacity: 0.7; }
-    .waiting { padding: 8px 12px; border-radius: 10px; background: var(--accent-soft); color: var(--accent); font-size: 13px; }
-    @media (max-width: 960px) {
-      .shell { grid-template-columns: 1fr; }
-      .sidebar { border-right: 0; border-bottom: 1px solid var(--line); }
-      .session-list { max-height: 360px; }
-      .two-col { grid-template-columns: 1fr; }
+    .app { display: grid; grid-template-rows: 44px 36px 1fr; height: 100vh; }
+    .topbar {
+      display: flex; align-items: center; gap: 10px;
+      padding: 0 14px;
+      background: var(--surface); border-bottom: 1px solid var(--border);
+    }
+    .brand { font-weight: 700; font-size: 14px; letter-spacing: 0.02em; flex: none; }
+    .brand .dot { color: var(--accent); }
+    .device-strip { display: flex; gap: 6px; flex: 1; overflow-x: auto; min-width: 0; padding: 0 4px; }
+    .device-strip::-webkit-scrollbar { height: 4px; }
+    .chip {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 5px 10px; border-radius: 999px;
+      background: var(--surface); border: 1px solid var(--border);
+      font-size: 12px; color: var(--text);
+      cursor: pointer; user-select: none; white-space: nowrap;
+      transition: opacity .12s ease, background .12s ease;
+    }
+    .chip[data-on="true"] { background: var(--accent-soft); border-color: var(--accent); }
+    .chip[data-on="false"] { opacity: 0.45; }
+    .chip .status-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; }
+    .chip[data-status="green"] .status-dot { background: var(--ok); }
+    .chip[data-status="gray"] .status-dot { background: var(--muted); }
+    .chip[data-status="red"] .status-dot { background: var(--err); }
+    .chip .alias-edit { background: transparent; border: 0; color: inherit; font: inherit; padding: 0; min-width: 60px; outline: none; }
+    .chip .ip-tail { color: var(--muted); }
+    .chip .count { color: var(--muted); margin-left: 4px; }
+    .chip[data-new] { animation: chip-pulse 0.5s ease; }
+    @keyframes chip-pulse {
+      0% { transform: scale(0.85); box-shadow: 0 0 0 6px var(--accent-soft); }
+      100% { transform: scale(1); box-shadow: none; }
+    }
+
+    .topbar .add-btn {
+      flex: none; padding: 5px 10px; border-radius: 8px;
+      background: var(--accent); color: white; border: 0;
+      font-size: 12px; cursor: pointer;
+    }
+    .topbar .icon-btn {
+      flex: none; padding: 4px 8px; border-radius: 6px;
+      background: transparent; color: var(--muted);
+      border: 1px solid var(--border); cursor: pointer; font-size: 12px;
+    }
+    .topbar .poll {
+      flex: none; display: flex; align-items: center; gap: 6px;
+      font-size: 11px; color: var(--muted);
+    }
+    .topbar .poll button { background: transparent; border: 1px solid var(--border); color: var(--muted); padding: 4px 8px; border-radius: 6px; cursor: pointer; font-size: 11px; }
+
+    .toolbar {
+      display: flex; align-items: center; gap: 10px;
+      padding: 4px 14px;
+      background: var(--surface); border-bottom: 1px solid var(--border);
+    }
+    .toolbar input[type="search"] {
+      flex: 1; max-width: 420px;
+      padding: 6px 10px; border-radius: 8px;
+      background: var(--surface); color: var(--text);
+      border: 1px solid var(--border); font: inherit;
+    }
+    .toolbar .clear-btn {
+      padding: 5px 10px; border-radius: 6px; border: 1px solid var(--border);
+      background: var(--surface-2); color: var(--muted);
+      font-size: 12px; cursor: pointer;
+    }
+    .toolbar .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+    .toolbar .seg button {
+      padding: 5px 10px; background: var(--surface); color: var(--muted);
+      border: 0; cursor: pointer; font-size: 12px;
+    }
+    .toolbar .seg button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
+
+    .main { display: grid; grid-template-columns: 60% 6px 40%; min-height: 0; }
+    .main.hero-mode { grid-template-columns: 1fr; }
+    .splitter { background: var(--border-soft); cursor: col-resize; }
+    .splitter:hover { background: var(--accent); }
+
+    .table-pane { background: var(--surface); overflow: auto; }
+    .table-row, .table-head {
+      display: grid;
+      grid-template-columns: 64px 44px 1fr 110px 50px 56px;
+      gap: 0;
+      align-items: center;
+      padding: 0 14px;
+      font-size: 11px;
+    }
+    .table-head {
+      position: sticky; top: 0; background: var(--surface-2);
+      color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em;
+      padding-top: 6px; padding-bottom: 6px; border-bottom: 1px solid var(--border);
+      font-size: 10px;
+    }
+    .table-row { padding-top: 5px; padding-bottom: 5px; border-bottom: 1px solid var(--border-soft); cursor: pointer; }
+    .table-row:hover { background: var(--surface-2); }
+    .table-row[aria-selected="true"] { background: var(--row-active); box-shadow: inset 3px 0 0 var(--row-active-bar); }
+    .table-row .col-method { font-weight: 600; }
+    .col-method[data-m="GET"] { color: var(--ok); }
+    .col-method[data-m="POST"] { color: var(--warn); }
+    .col-method[data-m="PUT"] { color: var(--info); }
+    .col-method[data-m="DELETE"] { color: var(--err); }
+    .col-method[data-m="OTHER"] { color: var(--muted); }
+    .col-host { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .col-host b { color: var(--text); }
+    .col-host span.path { color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .col-status { font-weight: 600; }
+    .col-status[data-c="2"] { color: var(--ok); }
+    .col-status[data-c="3"] { color: var(--info); }
+    .col-status[data-c="4"] { color: var(--warn); }
+    .col-status[data-c="5"], .col-status[data-c="err"] { color: var(--err); }
+    .col-device, .col-time, .col-dur { color: var(--muted); }
+
+    .detail-pane { background: var(--surface-2); overflow: auto; min-width: 0; }
+    .detail-empty { padding: 40px 20px; text-align: center; color: var(--muted); }
+    .detail-header { padding: 10px 14px; border-bottom: 1px solid var(--border); background: var(--surface); }
+    .detail-header h2 { margin: 0; font-size: 14px; font-weight: 600; }
+    .detail-header .path { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--muted); margin-top: 3px; word-break: break-all; }
+    .detail-header .meta { display: flex; gap: 8px; align-items: center; margin-top: 6px; font-size: 11px; color: var(--muted); }
+    .badge { padding: 2px 6px; border-radius: 6px; font-size: 11px; font-weight: 600; }
+    .badge.ok { background: rgba(22,163,74,0.12); color: var(--ok); }
+    .badge.info { background: rgba(37,99,235,0.12); color: var(--info); }
+    .badge.warn { background: rgba(234,88,12,0.12); color: var(--warn); }
+    .badge.err { background: rgba(220,38,38,0.12); color: var(--err); }
+    .badge.muted { background: var(--border-soft); color: var(--muted); }
+    .tabs { display: flex; gap: 0; padding: 0 14px; background: var(--surface); border-bottom: 1px solid var(--border); font-size: 12px; }
+    .tabs button { padding: 8px 12px; background: transparent; border: 0; color: var(--muted); cursor: pointer; border-bottom: 2px solid transparent; }
+    .tabs button[aria-selected="true"] { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+    .tab-body { padding: 12px 14px; }
+    .kv { display: grid; grid-template-columns: 100px 1fr; gap: 6px 10px; font-size: 12px; }
+    .kv > div:nth-child(odd) { color: var(--muted); }
+    .copy-btn {
+      margin-top: 12px; padding: 5px 10px; border-radius: 6px;
+      background: var(--surface); border: 1px solid var(--border);
+      color: var(--text); font-size: 11px; cursor: pointer;
+    }
+    pre.code, .code-block {
+      margin: 0; padding: 10px 12px;
+      background: var(--code-bg); color: var(--code-fg);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px; line-height: 1.55;
+      border-radius: 8px;
+      white-space: pre-wrap; word-break: break-word;
+      border: 1px solid var(--border);
+    }
+    .body-meta { font-size: 11px; color: var(--muted); margin-bottom: 6px; }
+    .headers-list { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; line-height: 1.7; }
+    .headers-list .name { color: var(--accent); }
+    .headers-list .value { color: var(--text); word-break: break-all; }
+
+    .hero {
+      padding: 40px 20px; text-align: center;
+      display: flex; flex-direction: column; align-items: center; gap: 14px;
+      max-width: 480px; margin: 32px auto; color: var(--text);
+    }
+    .hero .qr { width: 200px; height: 200px; padding: 10px; background: white; border-radius: 12px; box-shadow: 0 4px 14px rgba(15,23,42,0.08); }
+    .hero .qr svg { width: 100%; height: 100%; }
+    .hero h2 { margin: 0; font-size: 18px; }
+    .hero .proxy-line { font-size: 14px; color: var(--text); display: flex; align-items: center; gap: 8px; }
+    .hero .proxy-line code { background: var(--accent-soft); color: var(--accent); padding: 2px 8px; border-radius: 6px; font-size: 13px; }
+    .hero ol { text-align: left; font-size: 13px; line-height: 1.85; margin: 0; padding-left: 22px; color: var(--text); }
+    .hero .waiting { padding: 8px 14px; border-radius: 8px; background: var(--accent-soft); color: var(--accent); font-size: 12px; }
+    .hero .close-x {
+      position: absolute; top: 8px; right: 8px;
+      width: 28px; height: 28px; border-radius: 50%;
+      background: transparent; border: 1px solid var(--border); color: var(--muted);
+      cursor: pointer; font-size: 14px;
+    }
+    .hero-wrap { position: relative; width: 100%; }
+
+    .toast {
+      position: fixed; bottom: 20px; right: 20px; padding: 10px 14px;
+      background: var(--surface); border: 1px solid var(--border);
+      border-left: 3px solid var(--accent); border-radius: 8px;
+      color: var(--text); font-size: 12px; box-shadow: 0 8px 24px rgba(15,23,42,0.10);
+      opacity: 0; transform: translateY(8px); transition: opacity .15s, transform .15s;
+      pointer-events: none; z-index: 100;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+
+    /* Narrow window fallbacks */
+    @media (max-width: 1100px) {
+      .table-row, .table-head { grid-template-columns: 64px 44px 1fr 50px 56px; }
+      .col-device { display: none; }
+    }
+    @media (max-width: 900px) {
+      .table-row, .table-head { grid-template-columns: 64px 44px 1fr 50px; }
+      .col-dur { display: none; }
     }
   </style>
 </head>
 <body>
-  <div class="shell">
-    <aside class="sidebar">
-      <section class="quick card" id="quick" hidden>
-        <div class="quick-qr" id="quick-qr">QR</div>
-        <div>
-          <h2>快速接入 / Quick Access</h2>
-          <p>1. 手机 Wi-Fi 设代理 <code id="quick-proxy">…</code></p>
-          <p>2. 用手机相机扫右侧二维码下载 CA 证书并安装</p>
-          <p>3. 安装后访问任意 HTTPS 站点，下方会出现已连接设备</p>
-          <div id="quick-clients" class="clients"></div>
-          <button class="quick-toggle" id="quick-toggle" type="button">收起</button>
-        </div>
-      </section>
-      <section class="hero card">
-        <h1>easy-charles</h1>
-        <p>Fast session browsing for the proxy already running on this machine.</p>
-      </section>
-      <section class="toolbar card">
-        <div class="toolbar-row">
-          <input id="search" type="search" placeholder="Filter by host, path, method or status">
-        </div>
-        <div class="toolbar-row">
-          <button id="refresh">Refresh</button>
-          <a class="link secondary" href="/setup">Setup</a>
-          <a class="link secondary" href="/__easy_charles_api/export?format=har">Export HAR</a>
-        </div>
-        <div class="status" id="status">Loading sessions from {{APP_BASE}}</div>
-      </section>
-      <div class="session-list" id="session-list"></div>
-    </aside>
-    <main class="detail">
-      <div id="detail-root" class="empty">
-        <div>
-          <h2>No session selected</h2>
-          <p>Pick a request on the left to inspect headers, bodies, and timing.</p>
-        </div>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">easy<span class="dot">·</span>charles</div>
+      <div class="device-strip" id="device-strip"></div>
+      <button class="add-btn" id="add-btn" type="button">+ 接入新设备</button>
+      <button class="icon-btn" id="theme-btn" type="button" title="切换主题">🌙</button>
+      <div class="poll">
+        <button id="pause-btn" type="button">▶ 实时</button>
+        <span id="poll-status">已捕获 0 · 等待中</span>
       </div>
-    </main>
+    </header>
+
+    <div class="toolbar">
+      <input id="search" type="search" placeholder="搜索 host / path / method / status">
+      <button class="clear-btn" id="clear-btn" type="button" title="清空所有 session">🗑 清理</button>
+      <div class="seg">
+        <button id="seg-all" aria-pressed="true" type="button">全部 (0)</button>
+        <button id="seg-err" aria-pressed="false" type="button">错误 (0)</button>
+      </div>
+    </div>
+
+    <div class="main" id="main">
+      <div class="table-pane" id="table-pane">
+        <div class="table-head">
+          <div>时间</div><div>方法</div><div>Host / Path</div><div>设备</div><div>状态</div><div>耗时</div>
+        </div>
+        <div id="table-body"></div>
+      </div>
+      <div class="splitter" id="splitter"></div>
+      <aside class="detail-pane" id="detail-pane">
+        <div class="detail-empty" id="detail-empty">
+          <h3 style="margin:0 0 6px;font-size:14px;color:var(--text);">未选择 session</h3>
+          <p style="margin:0;font-size:12px;">点击左侧任意一行查看 headers / body / 耗时</p>
+        </div>
+      </aside>
+    </div>
   </div>
 
+  <div class="toast" id="toast"></div>
+
   <script>
+    const APP_BASE = "{{APP_BASE}}";
+
     const state = {
       sessions: [],
-      filtered: [],
+      devices: [],
+      status: null,
       selectedId: null,
-      search: ""
+      search: "",
+      segment: "all",
+      paused: false,
+      heroOpen: null,
+      activeTab: "overview",
+      offChips: new Set(),
+      lastSessionsAt: null,
     };
 
-    const listEl = document.getElementById("session-list");
-    const detailRoot = document.getElementById("detail-root");
-    const searchEl = document.getElementById("search");
-    const refreshEl = document.getElementById("refresh");
-    const statusEl = document.getElementById("status");
+    const STORAGE_KEYS = {
+      alias: (ip) => `ec.alias.${ip}`,
+      theme: "ec.theme",
+      splitterCols: "ec.splitter.cols",
+      offChips: "ec.offChips",
+    };
 
-    const quickEl = document.getElementById("quick");
-    const quickQrEl = document.getElementById("quick-qr");
-    const quickProxyEl = document.getElementById("quick-proxy");
-    const quickClientsEl = document.getElementById("quick-clients");
-    const quickToggleEl = document.getElementById("quick-toggle");
-
-    let quickCollapsed = false;
-    quickToggleEl.addEventListener("click", () => {
-      quickCollapsed = !quickCollapsed;
-      quickEl.classList.toggle("collapsed", quickCollapsed);
-      quickQrEl.style.display = quickCollapsed ? "none" : "block";
-      quickToggleEl.textContent = quickCollapsed ? "展开" : "收起";
-    });
-
-    let lastQrUrl = null;
-    async function refreshQuick() {
-      try {
-        const response = await fetch("/__easy_charles_api/status", { cache: "no-store" });
-        if (!response.ok) return;
-        const data = await response.json();
-        quickEl.hidden = false;
-        quickProxyEl.textContent = data.primary_address;
-        if (data.qr_url !== lastQrUrl) {
-          const qrResponse = await fetch(data.qr_url, { cache: "no-store" });
-          if (qrResponse.ok) {
-            quickQrEl.innerHTML = await qrResponse.text();
-            lastQrUrl = data.qr_url;
-          }
-        }
-        if (!data.clients?.length) {
-          quickClientsEl.innerHTML = `<div class="waiting">⏳ 等待手机连接…（设代理 + 装证书后这里会自动出现）</div>`;
-        } else {
-          quickClientsEl.innerHTML = data.clients.map((client) => `
-            <div class="client ${client.cert_downloaded ? "" : "no-cert"}">
-              <span>${client.cert_downloaded ? "✅" : "⚠️"} ${escapeHtml(client.ip)}</span>
-              <small>${client.request_count} 个请求 · ${client.cert_downloaded ? "证书已生效" : "证书未生效（HTTPS 还未握手）"}</small>
-            </div>
-          `).join("");
-        }
-      } catch (error) {
-        console.warn("quick poll failed", error);
-      }
-    }
-    refreshQuick();
-    setInterval(refreshQuick, 2000);
+    const els = {
+      devStrip: document.getElementById("device-strip"),
+      addBtn: document.getElementById("add-btn"),
+      themeBtn: document.getElementById("theme-btn"),
+      pauseBtn: document.getElementById("pause-btn"),
+      pollStatus: document.getElementById("poll-status"),
+      search: document.getElementById("search"),
+      clearBtn: document.getElementById("clear-btn"),
+      segAll: document.getElementById("seg-all"),
+      segErr: document.getElementById("seg-err"),
+      main: document.getElementById("main"),
+      tablePane: document.getElementById("table-pane"),
+      tableBody: document.getElementById("table-body"),
+      detailPane: document.getElementById("detail-pane"),
+      detailEmpty: document.getElementById("detail-empty"),
+      splitter: document.getElementById("splitter"),
+      toast: document.getElementById("toast"),
+    };
 
     function escapeHtml(value) {
       return String(value ?? "")
-        .replaceAll("&", "&amp;")
-        .replaceAll("<", "&lt;")
-        .replaceAll(">", "&gt;")
-        .replaceAll('"', "&quot;");
+        .replaceAll("&", "&amp;").replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;").replaceAll('"', "&quot;");
     }
 
-    function formatStatus(session) {
-      if (session.error) return `<span class="badge error">${escapeHtml(session.error)}</span>`;
-      if (session.status_code) return `<span class="badge ok">${session.status_code}</span>`;
-      return `<span class="badge">pending</span>`;
+    function ipFromAddr(addr) {
+      if (!addr) return "";
+      const idx = addr.lastIndexOf(":");
+      return idx >= 0 ? addr.slice(0, idx) : addr;
     }
 
-    function applyFilter() {
-      const query = state.search.trim().toLowerCase();
-      state.filtered = state.sessions.filter((session) => {
-        if (!query) return true;
-        const haystack = [
-          session.method,
-          session.scheme,
-          session.host,
-          session.path,
-          session.status_code ?? "",
-          session.error ?? ""
-        ].join(" ").toLowerCase();
-        return haystack.includes(query);
-      });
+    function aliasFor(ip) {
+      try { return localStorage.getItem(STORAGE_KEYS.alias(ip)) || ""; } catch { return ""; }
+    }
+    function setAlias(ip, name) {
+      try {
+        if (name) localStorage.setItem(STORAGE_KEYS.alias(ip), name);
+        else localStorage.removeItem(STORAGE_KEYS.alias(ip));
+      } catch {}
+    }
 
-      if (state.selectedId && !state.filtered.some((session) => session.id === state.selectedId)) {
-        state.selectedId = state.filtered[0]?.id ?? null;
+    function deviceLabel(ip) {
+      const alias = aliasFor(ip);
+      if (alias) {
+        const tail = ip.split(".").slice(-2).join(".");
+        return { primary: alias, tail: `·${tail}` };
       }
+      return { primary: ip, tail: "" };
     }
 
-    function renderList() {
-      if (!state.filtered.length) {
-        listEl.innerHTML = `<div class="card session-item"><strong>No sessions yet</strong><div class="path">Open a page through the proxy, then refresh.</div></div>`;
+    function showToast(msg) {
+      els.toast.textContent = msg;
+      els.toast.classList.add("show");
+      clearTimeout(showToast._t);
+      showToast._t = setTimeout(() => els.toast.classList.remove("show"), 2400);
+    }
+
+    // ---------- theme ----------
+    function applyTheme(mode) {
+      document.documentElement.dataset.theme = mode;
+      els.themeBtn.textContent = mode === "dark" ? "☀️" : "🌙";
+      try { localStorage.setItem(STORAGE_KEYS.theme, mode); } catch {}
+    }
+    function initTheme() {
+      let mode = "light";
+      try { mode = localStorage.getItem(STORAGE_KEYS.theme) || ""; } catch {}
+      if (!mode) {
+        mode = window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      }
+      applyTheme(mode);
+    }
+    els.themeBtn.addEventListener("click", () => {
+      applyTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
+    });
+
+    // ---------- offChips persistence ----------
+    function loadOffChips() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEYS.offChips);
+        if (raw) state.offChips = new Set(JSON.parse(raw));
+      } catch {}
+    }
+    function persistOffChips() {
+      try { localStorage.setItem(STORAGE_KEYS.offChips, JSON.stringify([...state.offChips])); } catch {}
+    }
+
+    // ---------- splitter ----------
+    function initSplitter() {
+      const saved = (() => { try { return localStorage.getItem(STORAGE_KEYS.splitterCols); } catch { return null; } })();
+      if (saved) els.main.style.gridTemplateColumns = saved;
+
+      let dragging = false;
+      els.splitter.addEventListener("mousedown", (e) => {
+        if (els.main.classList.contains("hero-mode")) return;
+        dragging = true;
+        document.body.style.cursor = "col-resize";
+        e.preventDefault();
+      });
+      window.addEventListener("mousemove", (e) => {
+        if (!dragging) return;
+        const rect = els.main.getBoundingClientRect();
+        const leftPx = Math.max(280, Math.min(rect.width - 280, e.clientX - rect.left));
+        const cols = `${leftPx}px 6px 1fr`;
+        els.main.style.gridTemplateColumns = cols;
+        try { localStorage.setItem(STORAGE_KEYS.splitterCols, cols); } catch {}
+      });
+      window.addEventListener("mouseup", () => {
+        if (dragging) { dragging = false; document.body.style.cursor = ""; }
+      });
+    }
+
+    // ---------- device strip ----------
+    function statusOf(device) {
+      if (device.cert_downloaded) return "green";
+      // recent error tracking would require more server data; default gray for now
+      return "gray";
+    }
+
+    function renderDeviceStrip() {
+      els.devStrip.innerHTML = "";
+      if (!state.devices.length) {
+        els.devStrip.innerHTML = `<div style="font-size:11px;color:var(--muted);align-self:center;">暂无设备 — 点击右侧"+ 接入新设备"开始</div>`;
         return;
       }
+      const knownIPs = new Set(state.devices.map(d => d.ip));
+      // garbage-collect offChips for departed IPs
+      for (const ip of [...state.offChips]) if (!knownIPs.has(ip)) state.offChips.delete(ip);
 
-      listEl.innerHTML = state.filtered.map((session) => `
-        <article class="session-item ${session.id === state.selectedId ? "active" : ""}" data-id="${session.id}">
-          <div class="session-top">
-            <strong>${escapeHtml(session.method)} ${escapeHtml(session.host)}:${session.port}</strong>
-            ${formatStatus(session)}
-          </div>
-          <div class="path">${escapeHtml(session.scheme)}://${escapeHtml(session.host)}:${session.port}${escapeHtml(session.path)}</div>
-          <div class="meta">
-            <span>${escapeHtml(session.started_at)}</span>
-            <span>${session.duration_ms ? `${session.duration_ms}ms` : "-"}</span>
-          </div>
-        </article>
-      `).join("");
-
-      for (const item of listEl.querySelectorAll(".session-item[data-id]")) {
-        item.addEventListener("click", () => {
-          state.selectedId = item.dataset.id;
-          renderList();
-          loadDetail(state.selectedId);
-        });
+      for (const device of state.devices) {
+        const { primary, tail } = deviceLabel(device.ip);
+        const on = !state.offChips.has(device.ip);
+        const chip = document.createElement("div");
+        chip.className = "chip";
+        chip.dataset.ip = device.ip;
+        chip.dataset.on = String(on);
+        chip.dataset.status = statusOf(device);
+        if (device._isNew) { chip.dataset.new = "1"; setTimeout(() => delete chip.dataset.new, 600); }
+        chip.innerHTML = `
+          <span class="status-dot"></span>
+          <span class="alias-display">${escapeHtml(primary)}<span class="ip-tail">${escapeHtml(tail)}</span></span>
+          <span class="count">${device.request_count}</span>
+        `;
+        chip.addEventListener("click", () => onChipClick(device.ip));
+        chip.addEventListener("dblclick", (e) => { e.stopPropagation(); enterAliasEdit(chip, device.ip); });
+        els.devStrip.appendChild(chip);
       }
+    }
+
+    function onChipClick(ip) {
+      const willTurnOff = !state.offChips.has(ip);
+      if (willTurnOff) {
+        const onCount = state.devices.filter(d => !state.offChips.has(d.ip)).length;
+        if (onCount <= 1) return; // 防呆：不允许全暗
+        state.offChips.add(ip);
+      } else {
+        state.offChips.delete(ip);
+      }
+      persistOffChips();
+      renderDeviceStrip();
+      applyFilterAndRender();
+    }
+
+    function enterAliasEdit(chip, ip) {
+      const display = chip.querySelector(".alias-display");
+      const current = aliasFor(ip);
+      const input = document.createElement("input");
+      input.className = "alias-edit";
+      input.value = current || ip;
+      input.style.width = `${Math.max(60, (current || ip).length * 8)}px`;
+      display.replaceWith(input);
+      input.focus();
+      input.select();
+      const commit = () => {
+        const v = input.value.trim();
+        setAlias(ip, v && v !== ip ? v : "");
+        renderDeviceStrip();
+      };
+      const cancel = () => renderDeviceStrip();
+      input.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") { e.preventDefault(); commit(); }
+        else if (e.key === "Escape") { e.preventDefault(); cancel(); }
+      });
+      input.addEventListener("blur", commit);
+    }
+
+    // ---------- Hero ----------
+    function shouldShowHero() {
+      if (state.heroOpen === true) return true;
+      if (state.heroOpen === false) return false;
+      // auto: show if no device with cert trusted
+      return !state.devices.some(d => d.cert_downloaded);
+    }
+
+    function renderHero() {
+      const host = els.detailPane.parentElement; // .main
+      if (!shouldShowHero()) {
+        host.classList.remove("hero-mode");
+        // restore split if previously hidden
+        const saved = (() => { try { return localStorage.getItem(STORAGE_KEYS.splitterCols); } catch { return null; } })();
+        host.style.gridTemplateColumns = saved || "60% 6px 40%";
+        els.tablePane.style.display = "";
+        els.splitter.style.display = "";
+        // remove any pre-existing hero
+        const existing = document.getElementById("hero");
+        if (existing) existing.remove();
+        return;
+      }
+      host.classList.add("hero-mode");
+      host.style.gridTemplateColumns = "1fr";
+      els.tablePane.style.display = "none";
+      els.splitter.style.display = "none";
+      let hero = document.getElementById("hero");
+      if (!hero) {
+        hero = document.createElement("div");
+        hero.id = "hero";
+        hero.className = "hero-wrap";
+        host.appendChild(hero);
+      }
+      const proxy = state.status?.primary_address || "等待中…";
+      hero.innerHTML = `
+        ${state.heroOpen === true ? `<button class="close-x" id="hero-close" type="button" title="关闭">×</button>` : ""}
+        <div class="hero">
+          <div class="qr" id="hero-qr">…</div>
+          <h2>扫码下载证书</h2>
+          <div class="proxy-line">代理设为 <code id="hero-proxy">${escapeHtml(proxy)}</code>
+            <button class="copy-btn" id="hero-copy" type="button">复制</button>
+          </div>
+          <ol>
+            <li>Wi-Fi 代理设为上面这个地址</li>
+            <li>用相机扫码下载并安装 CA 证书</li>
+            <li>访问任意 HTTPS 站点，设备会出现在上方设备栏</li>
+          </ol>
+          <div class="waiting" id="hero-waiting">⏳ 等待手机连接…</div>
+        </div>
+      `;
+      hero.querySelector("#hero-close")?.addEventListener("click", () => { state.heroOpen = false; renderHero(); });
+      hero.querySelector("#hero-copy")?.addEventListener("click", () => {
+        navigator.clipboard.writeText(proxy);
+        showToast(`已复制 ${proxy}`);
+      });
+      // load QR async
+      if (state.status?.qr_url) loadHeroQr(state.status.qr_url);
+      else fetchStatus().then(() => state.status?.qr_url && loadHeroQr(state.status.qr_url));
+    }
+    let heroQrUrl = null;
+    async function loadHeroQr(url) {
+      if (url === heroQrUrl) return;
+      try {
+        const r = await fetch(url, { cache: "no-store" });
+        if (r.ok) {
+          document.getElementById("hero-qr").innerHTML = await r.text();
+          heroQrUrl = url;
+        }
+      } catch {}
+    }
+    els.addBtn.addEventListener("click", () => { state.heroOpen = true; renderHero(); });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && state.heroOpen === true) { state.heroOpen = false; renderHero(); }
+    });
+
+    // ---------- table ----------
+    function statusBucket(s) {
+      if (s.error) return "err";
+      if (typeof s.status_code !== "number") return "muted";
+      const first = String(s.status_code).charAt(0);
+      return first;
+    }
+    function methodBucket(m) {
+      if (["GET","POST","PUT","DELETE"].includes(m)) return m;
+      return "OTHER";
+    }
+    function fmtTime(iso) {
+      try { return new Date(iso).toLocaleTimeString("zh-CN", { hour12: false }); } catch { return iso || ""; }
+    }
+    function fmtDur(ms) {
+      if (typeof ms !== "number") return "-";
+      if (ms >= 1000) return `${(ms/1000).toFixed(1)}s`;
+      return `${ms}ms`;
+    }
+
+    function applyFilterAndRender() {
+      const onIPs = new Set(state.devices.filter(d => !state.offChips.has(d.ip)).map(d => d.ip));
+      const q = state.search.trim().toLowerCase();
+      const seg = state.segment;
+      const filtered = state.sessions.filter(s => {
+        const ip = ipFromAddr(s.client_addr);
+        if (state.devices.length && !onIPs.has(ip)) {
+          // include only if device strip currently has at least one chip on AND this row's device is on
+          if (!onIPs.size) return true; // all chips off shouldn't happen due to防呆 but be safe
+          return false;
+        }
+        if (q) {
+          const hay = `${s.method} ${s.host} ${s.path} ${s.status_code ?? ""} ${s.error ?? ""}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        if (seg === "err") {
+          const isErr = !!s.error || (typeof s.status_code === "number" && s.status_code >= 400);
+          if (!isErr) return false;
+        }
+        return true;
+      });
+
+      const totalAll = state.sessions.length;
+      const totalErr = state.sessions.filter(s => !!s.error || (typeof s.status_code === "number" && s.status_code >= 400)).length;
+      els.segAll.textContent = `全部 (${totalAll})`;
+      els.segErr.textContent = `错误 (${totalErr})`;
+
+      els.tableBody.innerHTML = filtered.map(s => {
+        const ip = ipFromAddr(s.client_addr);
+        const { primary } = deviceLabel(ip);
+        const sb = statusBucket(s);
+        const mb = methodBucket(s.method);
+        const status = s.error ? "ERR" : (s.status_code ?? "—");
+        return `
+          <div class="table-row" data-id="${escapeHtml(s.id)}" aria-selected="${s.id === state.selectedId}">
+            <div class="col-time">${escapeHtml(fmtTime(s.started_at))}</div>
+            <div class="col-method" data-m="${mb}">${escapeHtml(s.method)}</div>
+            <div class="col-host"><b>${escapeHtml(s.host)}</b><span class="path"> ${escapeHtml(s.path)}</span></div>
+            <div class="col-device">${escapeHtml(primary || ip)}</div>
+            <div class="col-status" data-c="${sb}">${escapeHtml(String(status))}</div>
+            <div class="col-dur">${escapeHtml(fmtDur(s.duration_ms))}</div>
+          </div>`;
+      }).join("");
+
+      for (const row of els.tableBody.querySelectorAll(".table-row")) {
+        row.addEventListener("click", () => selectSession(row.dataset.id));
+      }
+    }
+
+    function selectSession(id) {
+      state.selectedId = id;
+      for (const row of els.tableBody.querySelectorAll(".table-row")) {
+        row.setAttribute("aria-selected", row.dataset.id === id ? "true" : "false");
+      }
+      loadDetail(id);
+    }
+
+    // ---------- detail ----------
+    async function loadDetail(id) {
+      try {
+        const r = await fetch(`/__easy_charles_api/sessions/${encodeURIComponent(id)}`, { cache: "no-store" });
+        if (!r.ok) { renderDetailEmpty("加载失败"); return; }
+        const session = await r.json();
+        renderDetail(session);
+      } catch (e) {
+        renderDetailEmpty(e.message || "加载失败");
+      }
+    }
+
+    function renderDetailEmpty(msg) {
+      els.detailPane.innerHTML = `<div class="detail-empty"><h3 style="margin:0 0 6px;font-size:14px;">${escapeHtml(msg || "未选择 session")}</h3></div>`;
     }
 
     function renderDetail(session) {
-      if (!session) {
-        detailRoot.className = "empty";
-        detailRoot.innerHTML = `<div><h2>No session selected</h2><p>Pick a request on the left to inspect headers, bodies, and timing.</p></div>`;
-        return;
-      }
+      const ip = ipFromAddr(session.client_addr);
+      const { primary } = deviceLabel(ip);
+      const sb = statusBucket(session);
+      const statusBadge = session.error
+        ? `<span class="badge err">ERR</span>`
+        : (session.status_code != null
+            ? `<span class="badge ${sb === "2" ? "ok" : sb === "3" ? "info" : sb === "4" ? "warn" : sb === "5" ? "err" : "muted"}">${session.status_code}</span>`
+            : `<span class="badge muted">pending</span>`);
 
-      detailRoot.className = "detail-grid";
-      detailRoot.innerHTML = `
-        <section class="card detail-card">
-          <div class="detail-header">
-            <div>
-              <h2>${escapeHtml(session.method)} ${escapeHtml(session.host)}:${session.port}</h2>
-              <div class="path">${escapeHtml(session.scheme)}://${escapeHtml(session.host)}:${session.port}${escapeHtml(session.path)}</div>
-            </div>
-            <div>${formatStatus(session)}</div>
+      els.detailPane.innerHTML = `
+        <div class="detail-header">
+          <h2>${escapeHtml(session.method)} ${escapeHtml(session.host)}:${session.port}</h2>
+          <div class="path">${escapeHtml(session.path)}</div>
+          <div class="meta">
+            ${statusBadge}
+            <span>${escapeHtml(fmtDur(session.duration_ms))}</span>
+            <span>·</span><span>${escapeHtml(primary || ip || "-")}</span>
           </div>
+        </div>
+        <div class="tabs" id="tabs">
+          <button data-tab="overview" aria-selected="${state.activeTab === 'overview'}" type="button">概览</button>
+          <button data-tab="request" aria-selected="${state.activeTab === 'request'}" type="button">请求</button>
+          <button data-tab="response" aria-selected="${state.activeTab === 'response'}" type="button">响应</button>
+          <button data-tab="timing" aria-selected="${state.activeTab === 'timing'}" type="button">耗时</button>
+        </div>
+        <div class="tab-body" id="tab-body"></div>
+      `;
+      const tabs = els.detailPane.querySelector("#tabs");
+      for (const btn of tabs.querySelectorAll("button")) {
+        btn.addEventListener("click", () => {
+          state.activeTab = btn.dataset.tab;
+          for (const b of tabs.querySelectorAll("button")) b.setAttribute("aria-selected", String(b === btn));
+          renderTabBody(session);
+        });
+      }
+      renderTabBody(session);
+    }
+
+    function renderTabBody(session) {
+      const body = els.detailPane.querySelector("#tab-body");
+      if (state.activeTab === "overview") {
+        body.innerHTML = `
           <div class="kv">
             <div>Session ID</div><div><code>${escapeHtml(session.id)}</code></div>
             <div>Started At</div><div>${escapeHtml(session.started_at)}</div>
             <div>Client</div><div>${escapeHtml(session.client_addr)}</div>
-            <div>Duration</div><div>${session.duration_ms ? `${session.duration_ms}ms` : "-"}</div>
+            <div>Duration</div><div>${escapeHtml(fmtDur(session.duration_ms))}</div>
             <div>Error</div><div>${escapeHtml(session.error ?? "-")}</div>
           </div>
-        </section>
-        <section class="two-col">
-          <article class="card detail-card">
-            <h3 class="block-title">Request Headers</h3>
-            <pre>${escapeHtml(formatHeaders(session.request_headers))}</pre>
-          </article>
-          <article class="card detail-card">
-            <h3 class="block-title">Response Headers</h3>
-            <pre>${escapeHtml(formatHeaders(session.response_headers))}</pre>
-          </article>
-        </section>
-        <section class="two-col">
-          <article class="card detail-card">
-            <h3 class="block-title">Request Body</h3>
-            <div class="body-meta">${escapeHtml(bodySummary(session.request_body_preview))}</div>
-            <pre>${escapeHtml(formatBody(session.request_body_preview))}</pre>
-          </article>
-          <article class="card detail-card">
-            <h3 class="block-title">Response Body</h3>
-            <div class="body-meta">${escapeHtml(bodySummary(session.response_body_preview))}</div>
-            <pre>${escapeHtml(formatBody(session.response_body_preview))}</pre>
-          </article>
-        </section>
-      `;
+          <button class="copy-btn" id="copy-curl" type="button">复制为 cURL</button>
+        `;
+        body.querySelector("#copy-curl").addEventListener("click", () => {
+          const curl = sessionToCurl(session);
+          navigator.clipboard.writeText(curl);
+          showToast("已复制 cURL");
+        });
+      } else if (state.activeTab === "request" || state.activeTab === "response") {
+        const isReq = state.activeTab === "request";
+        const headers = isReq ? session.request_headers : session.response_headers;
+        const preview = isReq ? session.request_body_preview : session.response_body_preview;
+        body.innerHTML = `
+          <div class="block-title" style="font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin-bottom:6px;">Headers</div>
+          <div class="headers-list">${(headers || []).map(h => `<div><span class="name">${escapeHtml(h.name)}</span>: <span class="value">${escapeHtml(h.value)}</span></div>`).join("") || `<div style="color:var(--muted);">(empty)</div>`}</div>
+          <div class="block-title" style="font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin:14px 0 6px;">Body</div>
+          <div class="body-meta">${escapeHtml(bodySummary(preview))}</div>
+          <pre class="code">${escapeHtml(formatBody(preview))}</pre>
+        `;
+      } else {
+        body.innerHTML = `
+          <div class="kv">
+            <div>Duration</div><div>${escapeHtml(fmtDur(session.duration_ms))}</div>
+          </div>
+          <p style="margin-top:14px;font-size:12px;color:var(--muted);">更详细的 DNS / Connect / TLS / TTFB 分解将在 v2 提供。</p>
+        `;
+      }
     }
 
-    function formatHeaders(headers) {
-      if (!headers?.length) return "(empty)";
-      return headers.map((header) => `${header.name}: ${header.value}`).join("\n");
+    function bodySummary(body) {
+      if (!body) return "无 preview";
+      const size = typeof body.size === "number" ? `${body.size} bytes` : "未知大小";
+      const mode = body.summary || (body.is_binary ? "binary preview" : "text preview");
+      return `${mode} · ${size}`;
     }
-
     function formatBody(body) {
       if (!body) return "(empty)";
       const suffix = body.truncated ? "\n\n[truncated]" : "";
       const content = body.text || "(empty)";
-      if (body.is_binary && content !== "(empty)") {
-        return `Binary response preview in hex:\n\n${content}${suffix}`;
+      if (body.is_binary && content !== "(empty)") return `Binary (hex):\n\n${content}${suffix}`;
+      // try JSON pretty
+      try {
+        const obj = JSON.parse(content);
+        return JSON.stringify(obj, null, 2) + suffix;
+      } catch {
+        return `${content}${suffix}`;
       }
-      return `${content}${suffix}`;
+    }
+    function sessionToCurl(s) {
+      const url = `${s.scheme}://${s.host}:${s.port}${s.path}`;
+      const parts = [`curl -X ${s.method}`, `'${url}'`];
+      for (const h of (s.request_headers || [])) parts.push(`-H '${h.name}: ${h.value.replaceAll("'", "\\'")}'`);
+      const body = s.request_body_preview;
+      if (body && !body.is_binary && body.text && body.text !== "(empty)") {
+        parts.push(`--data '${body.text.replaceAll("'", "\\'")}'`);
+      }
+      return parts.join(" \\\n  ");
     }
 
-    function bodySummary(body) {
-      if (!body) return "No preview";
-      const size = typeof body.size === "number" ? `${body.size} bytes` : "unknown size";
-      const mode = body.summary || (body.is_binary ? "binary preview" : "text preview");
-      return `${mode} • ${size}`;
-    }
+    // ---------- search / segment ----------
+    els.search.addEventListener("input", (e) => { state.search = e.target.value; applyFilterAndRender(); });
+    els.segAll.addEventListener("click", () => { state.segment = "all"; els.segAll.setAttribute("aria-pressed", "true"); els.segErr.setAttribute("aria-pressed", "false"); applyFilterAndRender(); });
+    els.segErr.addEventListener("click", () => { state.segment = "err"; els.segAll.setAttribute("aria-pressed", "false"); els.segErr.setAttribute("aria-pressed", "true"); applyFilterAndRender(); });
 
-    async function loadSessions() {
-      statusEl.textContent = "Refreshing sessions...";
-      const response = await fetch("/__easy_charles_api/sessions", { cache: "no-store" });
-      if (!response.ok) throw new Error(`Failed to load sessions: ${response.status}`);
-      state.sessions = await response.json();
-      if (!state.selectedId && state.sessions.length) {
-        state.selectedId = state.sessions[0].id;
+    // ---------- clear ----------
+    els.clearBtn.addEventListener("click", async () => {
+      try {
+        const r = await fetch("/__easy_charles_api/sessions", { method: "DELETE" });
+        if (!r.ok) { showToast(`清理失败 (${r.status})`); return; }
+        const data = await r.json();
+        state.sessions = [];
+        state.selectedId = null;
+        applyFilterAndRender();
+        renderDetailEmpty("");
+        showToast(`已清空 ${data.cleared ?? 0} 条`);
+      } catch (e) {
+        showToast(`清理失败: ${e.message}`);
       }
-      applyFilter();
-      renderList();
-      if (state.selectedId) {
-        await loadDetail(state.selectedId);
+    });
+
+    // ---------- pause/resume ----------
+    function setPaused(p) {
+      state.paused = p;
+      els.pauseBtn.textContent = p ? "⏸ 已暂停" : "▶ 实时";
+      updatePollStatus();
+    }
+    els.pauseBtn.addEventListener("click", () => setPaused(!state.paused));
+
+    function updatePollStatus() {
+      const total = state.sessions.length;
+      if (state.paused) {
+        const since = state.lastSessionsAt ? new Date(state.lastSessionsAt).toLocaleTimeString("zh-CN", { hour12: false }) : "-";
+        els.pollStatus.textContent = `已捕获 ${total} · 暂停于 ${since}`;
+      } else if (state.lastSessionsAt) {
+        const ago = Math.max(0, Math.floor((Date.now() - state.lastSessionsAt) / 1000));
+        els.pollStatus.textContent = `已捕获 ${total} · ${ago}s 前更新`;
       } else {
-        renderDetail(null);
+        els.pollStatus.textContent = `已捕获 ${total} · 等待中`;
       }
-      statusEl.textContent = `Loaded ${state.sessions.length} sessions`;
+    }
+    setInterval(updatePollStatus, 1000);
+
+    // ---------- polling ----------
+    function buildSessionsQuery() {
+      const ips = state.devices.filter(d => !state.offChips.has(d.ip)).map(d => d.ip);
+      if (ips.length === 0 || ips.length === state.devices.length) return "";
+      return ips.map(ip => `device=${encodeURIComponent(ip)}`).join("&");
+    }
+    async function fetchSessions() {
+      if (state.paused) return;
+      try {
+        const q = buildSessionsQuery();
+        const url = q ? `/__easy_charles_api/sessions?${q}` : "/__easy_charles_api/sessions";
+        const r = await fetch(url, { cache: "no-store" });
+        if (!r.ok) return;
+        state.sessions = await r.json();
+        state.lastSessionsAt = Date.now();
+        if (state.selectedId && !state.sessions.some(s => s.id === state.selectedId)) {
+          state.selectedId = null;
+          renderDetailEmpty("");
+        }
+        applyFilterAndRender();
+        updatePollStatus();
+      } catch {}
+    }
+    async function fetchDevices() {
+      if (state.paused) return;
+      try {
+        const r = await fetch("/__easy_charles_api/devices", { cache: "no-store" });
+        if (!r.ok) return;
+        const data = await r.json();
+        const oldIPs = new Set(state.devices.map(d => d.ip));
+        const next = (data.devices || []).map(d => ({ ...d, _isNew: !oldIPs.has(d.ip) }));
+        state.devices = next;
+        renderDeviceStrip();
+        renderHero();
+      } catch {}
+    }
+    async function fetchStatus() {
+      try {
+        const r = await fetch("/__easy_charles_api/status", { cache: "no-store" });
+        if (!r.ok) return;
+        state.status = await r.json();
+        if (state.heroOpen !== false && shouldShowHero()) renderHero();
+      } catch {}
     }
 
-    async function loadDetail(id) {
-      if (!id) return renderDetail(null);
-      statusEl.textContent = `Loading session ${id.slice(0, 8)}...`;
-      const response = await fetch(`/__easy_charles_api/sessions/${id}`, { cache: "no-store" });
-      if (!response.ok) {
-        renderDetail(null);
-        statusEl.textContent = `Failed to load session detail (${response.status})`;
-        return;
-      }
-      const session = await response.json();
-      renderDetail(session);
-      statusEl.textContent = `Viewing ${session.method} ${session.host}`;
-    }
-
-    searchEl.addEventListener("input", (event) => {
-      state.search = event.target.value;
-      applyFilter();
-      renderList();
-    });
-
-    refreshEl.addEventListener("click", () => {
-      loadSessions().catch(renderError);
-    });
-
-    function renderError(error) {
-      console.error(error);
-      statusEl.textContent = error.message;
-      detailRoot.className = "empty";
-      detailRoot.innerHTML = `<div><h2>Unable to load sessions</h2><p>${escapeHtml(error.message)}</p></div>`;
-    }
-
-    loadSessions().catch(renderError);
-    setInterval(() => loadSessions().catch(renderError), 4000);
+    // ---------- init ----------
+    initTheme();
+    loadOffChips();
+    initSplitter();
+    fetchStatus().then(fetchDevices).then(fetchSessions);
+    setInterval(fetchSessions, 4000);
+    setInterval(fetchDevices, 2000);
+    // /status only refresh while hero is potentially shown
+    setInterval(() => { if (shouldShowHero()) fetchStatus(); }, 5000);
   </script>
 </body>
 </html>
