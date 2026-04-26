@@ -2,10 +2,11 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::sync::RwLock;
 
-use crate::model::{Session, SessionSummary};
+use crate::model::{Session, SessionFilter, SessionSummary};
 
 pub trait SessionStore: Send + Sync {
     fn list(&self) -> Vec<SessionSummary>;
+    fn list_filtered(&self, filter: &SessionFilter) -> Vec<SessionSummary>;
     fn get(&self, id: &str) -> Option<Session>;
     fn all(&self) -> Vec<Session>;
     fn insert(&self, session: Session);
@@ -36,12 +37,18 @@ impl MemorySessionStore {
 
 impl SessionStore for MemorySessionStore {
     fn list(&self) -> Vec<SessionSummary> {
+        self.list_filtered(&SessionFilter::default())
+    }
+
+    fn list_filtered(&self, filter: &SessionFilter) -> Vec<SessionSummary> {
         let state = self.inner.read().expect("session store poisoned");
         state
             .order
             .iter()
             .rev()
-            .filter_map(|id| state.sessions.get(id).map(Session::summary))
+            .filter_map(|id| state.sessions.get(id))
+            .filter(|session| filter.is_empty() || filter.matches(session))
+            .map(Session::summary)
             .collect()
     }
 
@@ -82,17 +89,27 @@ mod tests {
     use super::*;
 
     fn session(id: &str) -> Session {
+        session_with(id, "GET", "example.com", "/", Some(200))
+    }
+
+    fn session_with(
+        id: &str,
+        method: &str,
+        host: &str,
+        path: &str,
+        status: Option<u16>,
+    ) -> Session {
         Session {
             id: id.to_string(),
             started_at: "2026-04-19T10:00:00Z".to_string(),
             duration_ms: Some(12),
             client_addr: "127.0.0.1:1234".to_string(),
             scheme: "http".to_string(),
-            method: "GET".to_string(),
-            host: "example.com".to_string(),
+            method: method.to_string(),
+            host: host.to_string(),
             port: 80,
-            path: "/".to_string(),
-            status_code: Some(200),
+            path: path.to_string(),
+            status_code: status,
             request_headers: vec![],
             request_body_preview: BodyPreview {
                 size: 0,
@@ -123,5 +140,41 @@ mod tests {
         let ids: Vec<String> = store.list().into_iter().map(|session| session.id).collect();
         assert_eq!(ids, vec!["3".to_string(), "2".to_string()]);
         assert!(store.get("1").is_none());
+    }
+
+    #[test]
+    fn list_filtered_applies_host_method_status() {
+        let store = MemorySessionStore::new(10);
+        store.insert(session_with("1", "GET", "api.example.com", "/users", Some(200)));
+        store.insert(session_with("2", "POST", "api.example.com", "/login", Some(401)));
+        store.insert(session_with("3", "GET", "cdn.example.com", "/file.png", Some(200)));
+
+        let by_host = store.list_filtered(&SessionFilter {
+            host: Some("api".to_string()),
+            ..Default::default()
+        });
+        assert_eq!(by_host.len(), 2);
+
+        let by_method = store.list_filtered(&SessionFilter {
+            method: Some("post".to_string()),
+            ..Default::default()
+        });
+        assert_eq!(by_method.len(), 1);
+        assert_eq!(by_method[0].id, "2");
+
+        let by_status = store.list_filtered(&SessionFilter {
+            status_code: Some(401),
+            ..Default::default()
+        });
+        assert_eq!(by_status.len(), 1);
+        assert_eq!(by_status[0].id, "2");
+
+        let combined = store.list_filtered(&SessionFilter {
+            host: Some("example".to_string()),
+            method: Some("get".to_string()),
+            status_code: Some(200),
+            path_contains: None,
+        });
+        assert_eq!(combined.len(), 2);
     }
 }

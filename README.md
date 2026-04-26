@@ -47,8 +47,13 @@ This keeps the tool usable without forcing a desktop-only workflow.
 
 ## Workspace Layout
 
-- `crates/easy-charles-core`: shared domain models and capture abstractions
-- `crates/easy-charles-proxy`: proxy runtime and MITM pipeline
+- `crates/easy-charles-core`: shared domain models, session store trait, and exporters
+- `crates/easy-charles-proxy`: proxy runtime, MITM pipeline, and the embedded web UI
+  - `runtime.rs` accept loop + request classification
+  - `connect.rs` CONNECT handling and TLS interception
+  - `forward.rs` upstream forwarding + session capture
+  - `web/` local HTTP surface (`/setup`, `/app`, `/cert`, `/check`, JSON API)
+  - `util.rs` / `addr.rs` / `time.rs` pure helpers, fully unit tested
 - `crates/easy-charles-cli`: CLI entrypoint for local runs and automation
 - `docs/architecture.md`: MVP scope and technical design
 
@@ -70,8 +75,47 @@ Rust is a strong fit here because the hot path is a long-running network service
 
 ## Current Status
 
-This repository now includes a working Rust workspace with:
+What works today:
 
-- a CLI for start, cert export, and session inspection
-- a minimal browser-based session viewer at `/app`
-- an Android-oriented setup page at `/setup`
+- CLI: `start`, `cert export`, `sessions list/show/export` (JSON & HAR)
+- `start --upstream-proxy HOST:PORT` forwards every captured request
+  through an upstream HTTP proxy via CONNECT tunnel — useful when your
+  system is already behind ClashX/Surge/V2Ray and you still want to
+  MITM inspect the traffic
+- `start --allow-client <SPEC>` (repeatable) restricts MITM/forward to
+  matching client IPs only, so noisy local apps don't pollute the
+  capture. `<SPEC>` can be an IP, a CIDR, `lan` (RFC1918) or
+  `loopback`. The local web UI / API stays reachable regardless.
+  Typical Android-only setup:
+
+  ```bash
+  easy-charles start --listen 0.0.0.0:8888 --allow-client lan \
+                     --upstream-proxy 127.0.0.1:7897
+  ```
+- `sessions list` supports server-side filtering: `--host`, `--method`, `--status`, `--path`
+- HTTP/1.1 proxying + HTTPS MITM with an auto-generated root CA
+- In-memory session store with FIFO eviction
+- Embedded web UI at `/app`, Android onboarding page at `/setup`,
+  cert download at `/cert`, health check at `/check`
+- JSON API (`/__easy_charles_api/sessions[?host=..&method=..&status=..&path=..]`,
+  `/__easy_charles_api/sessions/<id>`, `/__easy_charles_api/export?format=json|har`)
+- Unit tests cover pure helpers (`util`, `addr`, `time`, query parsing,
+  storage, exporters) and the upstream CONNECT connector (including an
+  end-to-end tunnel test against a fake proxy)
+
+What is **not** implemented yet (tracked in `docs/architecture.md`):
+
+- request **replay**
+- **breakpoints** before forwarding
+- on-disk **persistence** (the `SessionStore` trait is in place, but only an
+  in-memory implementation exists)
+- QR code / curl export / favorites
+- websocket inspection, throttling, rewrite rules
+
+## Development
+
+```bash
+cargo build
+cargo test
+cargo clippy --all-targets
+```

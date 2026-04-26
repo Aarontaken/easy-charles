@@ -65,6 +65,51 @@ impl Session {
     }
 }
 
+/// Server-side filter applied when listing sessions.
+///
+/// All fields are optional and combine with logical AND. Strings match
+/// case-insensitively as substrings; `status_code` matches exactly.
+#[derive(Debug, Clone, Default)]
+pub struct SessionFilter {
+    pub host: Option<String>,
+    pub method: Option<String>,
+    pub status_code: Option<u16>,
+    pub path_contains: Option<String>,
+}
+
+impl SessionFilter {
+    pub fn is_empty(&self) -> bool {
+        self.host.is_none()
+            && self.method.is_none()
+            && self.status_code.is_none()
+            && self.path_contains.is_none()
+    }
+
+    pub fn matches(&self, session: &Session) -> bool {
+        if let Some(ref host) = self.host {
+            if !session.host.to_lowercase().contains(&host.to_lowercase()) {
+                return false;
+            }
+        }
+        if let Some(ref method) = self.method {
+            if !session.method.eq_ignore_ascii_case(method) {
+                return false;
+            }
+        }
+        if let Some(status) = self.status_code {
+            if session.status_code != Some(status) {
+                return false;
+            }
+        }
+        if let Some(ref path) = self.path_contains {
+            if !session.path.to_lowercase().contains(&path.to_lowercase()) {
+                return false;
+            }
+        }
+        true
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ProxyStatus {
     Starting,

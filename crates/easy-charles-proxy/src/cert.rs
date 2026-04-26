@@ -1,6 +1,7 @@
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
 use anyhow::{Context, Result};
 use rcgen::{BasicConstraints, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, KeyPair};
@@ -14,6 +15,11 @@ pub struct CertAuthority {
     cert: CertificateDer<'static>,
     rcgen_cert: rcgen::Certificate,
     rcgen_key: KeyPair,
+    /// Cache of `TlsAcceptor`s keyed by SNI host. Generating a fresh RSA
+    /// key + signed leaf cert per CONNECT was the dominant cost (and the
+    /// reason a busy browser would exhaust the fd table before any
+    /// requests completed).
+    acceptor_cache: RwLock<HashMap<String, TlsAcceptor>>,
 }
 
 impl CertAuthority {
@@ -55,6 +61,7 @@ impl CertAuthority {
             cert,
             rcgen_cert,
             rcgen_key,
+            acceptor_cache: RwLock::new(HashMap::new()),
         })
     }
 
@@ -67,6 +74,30 @@ impl CertAuthority {
     }
 
     pub fn build_acceptor(&self, host: &str) -> Result<TlsAcceptor> {
+        if let Some(cached) = self
+            .acceptor_cache
+            .read()
+            .expect("acceptor cache poisoned")
+            .get(host)
+        {
+            return Ok(cached.clone());
+        }
+
+        let acceptor = self.build_acceptor_uncached(host)?;
+
+        let mut cache = self
+            .acceptor_cache
+            .write()
+            .expect("acceptor cache poisoned");
+        // Another caller might have raced us; reuse their entry rather than
+        // overwriting it so previously handed-out acceptors stay valid.
+        Ok(cache
+            .entry(host.to_string())
+            .or_insert(acceptor)
+            .clone())
+    }
+
+    fn build_acceptor_uncached(&self, host: &str) -> Result<TlsAcceptor> {
         let mut params = CertificateParams::new(vec![host.to_string()])?;
         params.distinguished_name.push(DnType::CommonName, host);
         params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
