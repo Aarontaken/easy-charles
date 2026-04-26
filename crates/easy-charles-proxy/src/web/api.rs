@@ -175,7 +175,7 @@ fn parse_session_filter(query: &str) -> SessionFilter {
         method: query_param(query, "method"),
         status_code: query_param(query, "status").and_then(|value| value.parse().ok()),
         path_contains: query_param(query, "path"),
-        client_ips: vec![],
+        client_ips: query_param_all(query, "device"),
     }
 }
 
@@ -192,6 +192,28 @@ fn query_param(query: &str, key: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// Collects all percent-decoded values for `key` in `query`, preserving order.
+/// Repeated `?key=a&key=b` yields `vec!["a", "b"]`. Empty values (e.g. `key=`)
+/// are skipped.
+fn query_param_all(query: &str, key: &str) -> Vec<String> {
+    if query.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for pair in query.split('&') {
+        let mut parts = pair.splitn(2, '=');
+        let Some(name) = parts.next() else { continue };
+        if name == key {
+            let raw = parts.next().unwrap_or("");
+            let decoded = percent_decode(raw);
+            if !decoded.is_empty() {
+                out.push(decoded);
+            }
+        }
+    }
+    out
 }
 
 fn percent_decode(value: &str) -> String {
@@ -243,6 +265,30 @@ mod tests {
     fn empty_query_yields_empty_filter() {
         let filter = parse_session_filter("");
         assert!(filter.is_empty());
+    }
+
+    #[test]
+    fn parses_session_filter_with_multi_device() {
+        let filter = parse_session_filter(
+            "host=api&device=192.168.31.55&device=192.168.31.42",
+        );
+        assert_eq!(filter.host.as_deref(), Some("api"));
+        assert_eq!(
+            filter.client_ips,
+            vec!["192.168.31.55".to_string(), "192.168.31.42".to_string()]
+        );
+    }
+
+    #[test]
+    fn parses_session_filter_no_device_yields_empty_list() {
+        let filter = parse_session_filter("host=api");
+        assert!(filter.client_ips.is_empty());
+    }
+
+    #[test]
+    fn parses_session_filter_skips_blank_devices() {
+        let with_blank = parse_session_filter("device=&device=10.0.0.1&device=");
+        assert_eq!(with_blank.client_ips, vec!["10.0.0.1".to_string()]);
     }
 
     #[test]
