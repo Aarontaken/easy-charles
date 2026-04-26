@@ -2,9 +2,12 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use anyhow::Result;
+use bytes::Bytes;
 use easy_charles_core::model::SessionFilter;
 use easy_charles_core::storage::SessionStore;
+use http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
 use http::{Response, StatusCode};
+use http_body_util::Full;
 use serde_json::json;
 
 use crate::runtime::ProxyRuntime;
@@ -32,12 +35,22 @@ where
             outcome.record.ip, outcome.record.request_count
         );
     }
-    super::response(
-        StatusCode::OK,
-        "application/x-pem-file",
-        runtime.cert_pem().to_string(),
-    )
-    .unwrap_or_else(super::error_response)
+    cert_response(runtime.cert_pem().to_string()).unwrap_or_else(super::error_response)
+}
+
+/// Build the cert download response with the headers Android & iOS need
+/// to recognise the file as an installable CA. Without an explicit
+/// filename, browsers save the file as `cert` with no extension and the
+/// system's "install certificate" picker can't pick it up.
+fn cert_response(pem: String) -> Result<Response<ProxyBody>> {
+    Ok(Response::builder()
+        .status(StatusCode::OK)
+        .header(CONTENT_TYPE, "application/x-x509-ca-cert")
+        .header(
+            CONTENT_DISPOSITION,
+            "attachment; filename=\"easy-charles-ca.crt\"",
+        )
+        .body(Full::new(Bytes::from(pem)))?)
 }
 
 pub(super) fn sessions<S>(runtime: &Arc<ProxyRuntime<S>>, query: &str) -> Result<Response<ProxyBody>>
@@ -260,6 +273,30 @@ mod tests {
             .to_str()
             .unwrap();
         assert!(ct.starts_with("image/svg+xml"), "got {ct}");
+    }
+
+    #[test]
+    fn cert_response_advertises_crt_filename_and_ca_mime() {
+        let response = cert_response("-----BEGIN CERTIFICATE-----\n".into())
+            .expect("response built");
+        assert_eq!(response.status(), StatusCode::OK);
+        let ct = response
+            .headers()
+            .get(CONTENT_TYPE)
+            .unwrap()
+            .to_str()
+            .unwrap();
+        assert_eq!(ct, "application/x-x509-ca-cert");
+        let disposition = response
+            .headers()
+            .get(CONTENT_DISPOSITION)
+            .unwrap()
+            .to_str()
+            .unwrap();
+        assert!(
+            disposition.contains("filename=\"easy-charles-ca.crt\""),
+            "missing filename in {disposition}"
+        );
     }
 
     #[test]
