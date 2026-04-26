@@ -57,6 +57,17 @@ pub fn detected_lan_endpoints(port: u16) -> Vec<String> {
         .collect()
 }
 
+/// Snapshot of every non-loopback IP this host owns, used to filter
+/// "ourselves" out of the connected-clients panel: when the operator's
+/// Mac browser hits the proxy via its own LAN IP (e.g. by clicking the
+/// setup-page link or fetching the cert from the WebUI's QR target),
+/// the source address is the Mac's LAN IP, not 127.0.0.1, so it would
+/// otherwise pollute the panel as a "device that downloaded the cert
+/// but sent 0 requests".
+pub fn host_local_ips() -> std::collections::HashSet<IpAddr> {
+    candidate_local_ips().into_iter().collect()
+}
+
 /// True when the listen address is a loopback bind, i.e. clients on
 /// other devices in the LAN cannot reach the proxy.
 pub fn is_loopback_listen(listen_addr: &str) -> bool {
