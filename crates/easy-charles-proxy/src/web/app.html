@@ -266,7 +266,12 @@
     <div class="main" id="main">
       <div class="table-pane" id="table-pane">
         <div class="table-head">
-          <div>时间</div><div>方法</div><div>Host / Path</div><div>设备</div><div>状态</div><div>耗时</div>
+          <div class="col-time">时间</div>
+          <div class="col-method">方法</div>
+          <div class="col-host">Host / Path</div>
+          <div class="col-device">设备</div>
+          <div class="col-status">状态</div>
+          <div class="col-dur">耗时</div>
         </div>
         <div id="table-body"></div>
       </div>
@@ -483,7 +488,10 @@
         setAlias(ip, v && v !== ip ? v : "");
         renderDeviceStrip();
       };
-      const cancel = () => renderDeviceStrip();
+      const cancel = () => {
+        input.removeEventListener("blur", commit);
+        renderDeviceStrip();
+      };
       input.addEventListener("keydown", (e) => {
         if (e.key === "Enter") { e.preventDefault(); commit(); }
         else if (e.key === "Escape") { e.preventDefault(); cancel(); }
@@ -508,6 +516,7 @@
         host.style.gridTemplateColumns = saved || "60% 6px 40%";
         els.tablePane.style.display = "";
         els.splitter.style.display = "";
+        els.detailPane.style.display = "";
         // remove any pre-existing hero
         const existing = document.getElementById("hero");
         if (existing) existing.remove();
@@ -517,6 +526,7 @@
       host.style.gridTemplateColumns = "1fr";
       els.tablePane.style.display = "none";
       els.splitter.style.display = "none";
+      els.detailPane.style.display = "none";
       let hero = document.getElementById("hero");
       if (!hero) {
         hero = document.createElement("div");
@@ -757,12 +767,13 @@
       }
     }
     function sessionToCurl(s) {
+      const sq = (v) => String(v).replaceAll("'", "'\\''");
       const url = `${s.scheme}://${s.host}:${s.port}${s.path}`;
       const parts = [`curl -X ${s.method}`, `'${url}'`];
-      for (const h of (s.request_headers || [])) parts.push(`-H '${h.name}: ${h.value.replaceAll("'", "\\'")}'`);
+      for (const h of (s.request_headers || [])) parts.push(`-H '${sq(h.name)}: ${sq(h.value)}'`);
       const body = s.request_body_preview;
       if (body && !body.is_binary && body.text && body.text !== "(empty)") {
-        parts.push(`--data '${body.text.replaceAll("'", "\\'")}'`);
+        parts.push(`--data '${sq(body.text)}'`);
       }
       return parts.join(" \\\n  ");
     }
@@ -794,7 +805,13 @@
       els.pauseBtn.textContent = p ? "⏸ 已暂停" : "▶ 实时";
       updatePollStatus();
     }
-    els.pauseBtn.addEventListener("click", () => setPaused(!state.paused));
+    els.pauseBtn.addEventListener("click", () => {
+      setPaused(!state.paused);
+      if (!state.paused) {
+        fetchSessions();
+        fetchDevices();
+      }
+    });
 
     function updatePollStatus() {
       const total = state.sessions.length;
@@ -847,6 +864,7 @@
       } catch {}
     }
     async function fetchStatus() {
+      if (state.paused) return;
       try {
         const r = await fetch("/__easy_charles_api/status", { cache: "no-store" });
         if (!r.ok) return;
