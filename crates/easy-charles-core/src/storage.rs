@@ -177,4 +177,16 @@ mod tests {
         });
         assert_eq!(combined.len(), 2);
     }
+
+    #[test]
+    fn summary_carries_client_addr() {
+        let store = MemorySessionStore::new(10);
+        let mut session = session_with("1", "GET", "api.example.com", "/users", Some(200));
+        session.client_addr = "192.168.31.55:51328".to_string();
+        store.insert(session);
+
+        let summaries = store.list();
+        assert_eq!(summaries.len(), 1);
+        assert_eq!(summaries[0].client_addr, "192.168.31.55:51328");
+    }
 }

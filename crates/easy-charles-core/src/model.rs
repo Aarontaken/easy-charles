@@ -12,6 +12,7 @@ pub struct SessionSummary {
     pub status_code: Option<u16>,
     pub duration_ms: Option<u128>,
     pub error: Option<String>,
+    pub client_addr: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -61,6 +62,7 @@ impl Session {
             status_code: self.status_code,
             duration_ms: self.duration_ms,
             error: self.error.clone(),
+            client_addr: self.client_addr.clone(),
         }
     }
 }
