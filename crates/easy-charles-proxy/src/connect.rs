@@ -108,7 +108,15 @@ where
     )
     .await
     {
-        Ok(Ok(stream)) => stream,
+        Ok(Ok(stream)) => {
+            if let Some(outcome) = runtime.record_cert_trusted_by(client_addr.ip()) {
+                eprintln!(
+                    "cert trusted by {} (TLS handshake to {host} succeeded)",
+                    outcome.record.ip
+                );
+            }
+            stream
+        }
         Ok(Err(error)) => return Err(error.into()),
         Err(_) => {
             // Speculative / stalled tunnel — drop the upgraded socket so its FD

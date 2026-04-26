@@ -304,7 +304,7 @@
           quickClientsEl.innerHTML = data.clients.map((client) => `
             <div class="client ${client.cert_downloaded ? "" : "no-cert"}">
               <span>${client.cert_downloaded ? "✅" : "⚠️"} ${escapeHtml(client.ip)}</span>
-              <small>${client.request_count} 个请求 · ${client.cert_downloaded ? "证书已下载" : "未下载证书"}</small>
+              <small>${client.request_count} 个请求 · ${client.cert_downloaded ? "证书已生效" : "证书未生效（HTTPS 还未握手）"}</small>
             </div>
           `).join("");
         }

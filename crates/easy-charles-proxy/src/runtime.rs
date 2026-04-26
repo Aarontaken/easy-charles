@@ -25,7 +25,9 @@ use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::signal;
 
-use crate::addr::{detected_lan_endpoints, is_loopback_listen, suggested_access_addresses};
+use crate::addr::{
+    detected_lan_endpoints, host_local_ips, is_loopback_listen, suggested_access_addresses,
+};
 use crate::cert::CertAuthority;
 use crate::clients::{ClientRecord, ClientRegistry, RecordOutcome};
 use crate::connect::handle_connect;
@@ -92,7 +94,7 @@ where
             cert_authority,
             client,
             reported_denials: Arc::new(Mutex::new(HashSet::new())),
-            clients: Arc::new(ClientRegistry::new()),
+            clients: Arc::new(ClientRegistry::with_local_ips(host_local_ips())),
         })
     }
 
@@ -121,6 +123,13 @@ where
 
     pub(crate) fn record_cert_downloaded_by(&self, ip: IpAddr) -> Option<RecordOutcome> {
         self.clients.record_cert_download(ip)
+    }
+
+    /// Called from the CONNECT handler after a TLS handshake against a
+    /// minted leaf cert succeeds — at that point we know the device
+    /// trusts our CA, regardless of how the file got onto it.
+    pub(crate) fn record_cert_trusted_by(&self, ip: IpAddr) -> Option<RecordOutcome> {
+        self.clients.record_cert_trusted(ip)
     }
 
     pub fn client_overview(&self) -> Vec<ClientRecord> {
