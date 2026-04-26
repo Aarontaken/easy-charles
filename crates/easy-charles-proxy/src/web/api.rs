@@ -166,19 +166,6 @@ where
         "/__easy_charles_api/qr?text={}",
         crate::web::api::url_encode(&cert_url)
     );
-    let clients: Vec<_> = runtime
-        .client_overview()
-        .into_iter()
-        .map(|rec| {
-            json!({
-                "ip": rec.ip,
-                "first_seen_unix": rec.first_seen_unix,
-                "last_seen_unix": rec.last_seen_unix,
-                "request_count": rec.request_count,
-                "cert_downloaded": rec.cert_downloaded,
-            })
-        })
-        .collect();
     let body = serde_json::to_string_pretty(&json!({
         "proxy_addresses": proxy_addresses,
         "primary_address": primary,
@@ -186,7 +173,6 @@ where
         "qr_url": qr_url,
         "allowlist": runtime.client_allowlist_summary(),
         "loopback_only": runtime.is_loopback_only(),
-        "clients": clients,
     }))?;
     super::response(StatusCode::OK, "application/json; charset=utf-8", body)
 }
@@ -442,5 +428,39 @@ mod tests {
         let parsed: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert!(parsed["devices"].is_array());
         assert_eq!(parsed["devices"].as_array().unwrap().len(), 0);
+    }
+
+    #[tokio::test]
+    async fn status_does_not_include_clients_field() {
+        use crate::runtime::test_helpers::test_runtime;
+        use http_body_util::BodyExt;
+        use std::sync::Arc;
+
+        let test = test_runtime();
+        let runtime = Arc::new(test.runtime);
+
+        let response = status(&runtime, "127.0.0.1:8888".parse().unwrap())
+            .expect("response built");
+        assert_eq!(response.status(), StatusCode::OK);
+
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        let parsed: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(
+            parsed.get("clients").is_none(),
+            "expected `clients` field to be removed from /status (now lives at /devices), got: {parsed}"
+        );
+        for field in [
+            "proxy_addresses",
+            "primary_address",
+            "cert_url",
+            "qr_url",
+            "allowlist",
+            "loopback_only",
+        ] {
+            assert!(
+                parsed.get(field).is_some(),
+                "expected `{field}` retained in /status, got: {parsed}"
+            );
+        }
     }
 }
