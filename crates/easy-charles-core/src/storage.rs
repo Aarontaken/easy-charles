@@ -10,6 +10,10 @@ pub trait SessionStore: Send + Sync {
     fn get(&self, id: &str) -> Option<Session>;
     fn all(&self) -> Vec<Session>;
     fn insert(&self, session: Session);
+    /// Drop every stored session. Returns the number of sessions
+    /// removed (0 if the store was already empty). Implementations
+    /// must keep any non-session metadata (e.g. configuration) intact.
+    fn clear(&self) -> usize;
 }
 
 #[derive(Clone)]
@@ -79,6 +83,14 @@ impl SessionStore for MemorySessionStore {
                 state.sessions.remove(&oldest);
             }
         }
+    }
+
+    fn clear(&self) -> usize {
+        let mut state = self.inner.write().expect("session store poisoned");
+        let count = state.order.len();
+        state.order.clear();
+        state.sessions.clear();
+        count
     }
 }
 
@@ -213,5 +225,20 @@ mod tests {
 
         let empty_filter_returns_all = store.list_filtered(&SessionFilter::default());
         assert_eq!(empty_filter_returns_all.len(), 3);
+    }
+
+    #[test]
+    fn clear_drops_all_sessions_and_returns_count() {
+        let store = MemorySessionStore::new(10);
+        store.insert(session("1"));
+        store.insert(session("2"));
+        store.insert(session("3"));
+
+        let cleared = store.clear();
+        assert_eq!(cleared, 3);
+        assert!(store.list().is_empty());
+        assert!(store.get("1").is_none());
+
+        assert_eq!(store.clear(), 0);
     }
 }
