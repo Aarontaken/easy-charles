@@ -1,3 +1,5 @@
 target/
 .easy-charles/
 .DS_Store
+.playwright-mcp/
+.superpowers/
