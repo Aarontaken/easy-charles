@@ -527,46 +527,73 @@
       els.tablePane.style.display = "none";
       els.splitter.style.display = "none";
       els.detailPane.style.display = "none";
+
+      const proxy = state.status?.primary_address || "等待中…";
       let hero = document.getElementById("hero");
+
       if (!hero) {
+        // 第一次构建：写入完整模板 + 一次性绑定事件
         hero = document.createElement("div");
         hero.id = "hero";
         hero.className = "hero-wrap";
-        host.appendChild(hero);
-      }
-      const proxy = state.status?.primary_address || "等待中…";
-      hero.innerHTML = `
-        ${state.heroOpen === true ? `<button class="close-x" id="hero-close" type="button" title="关闭">×</button>` : ""}
-        <div class="hero">
-          <div class="qr" id="hero-qr">…</div>
-          <h2>扫码下载证书</h2>
-          <div class="proxy-line">代理设为 <code id="hero-proxy">${escapeHtml(proxy)}</code>
-            <button class="copy-btn" id="hero-copy" type="button">复制</button>
+        hero.innerHTML = `
+          ${state.heroOpen === true ? `<button class="close-x" id="hero-close" type="button" title="关闭">×</button>` : ""}
+          <div class="hero">
+            <div class="qr" id="hero-qr">…</div>
+            <h2>扫码下载证书</h2>
+            <div class="proxy-line">代理设为 <code id="hero-proxy">${escapeHtml(proxy)}</code>
+              <button class="copy-btn" id="hero-copy" type="button">复制</button>
+            </div>
+            <ol>
+              <li>Wi-Fi 代理设为上面这个地址</li>
+              <li>用相机扫码下载并安装 CA 证书</li>
+              <li>访问任意 HTTPS 站点，设备会出现在上方设备栏</li>
+            </ol>
+            <div class="waiting" id="hero-waiting">⏳ 等待手机连接…</div>
           </div>
-          <ol>
-            <li>Wi-Fi 代理设为上面这个地址</li>
-            <li>用相机扫码下载并安装 CA 证书</li>
-            <li>访问任意 HTTPS 站点，设备会出现在上方设备栏</li>
-          </ol>
-          <div class="waiting" id="hero-waiting">⏳ 等待手机连接…</div>
-        </div>
-      `;
-      hero.querySelector("#hero-close")?.addEventListener("click", () => { state.heroOpen = false; renderHero(); });
-      hero.querySelector("#hero-copy")?.addEventListener("click", () => {
-        navigator.clipboard.writeText(proxy);
-        showToast(`已复制 ${proxy}`);
-      });
-      // load QR async
+        `;
+        host.appendChild(hero);
+        hero.querySelector("#hero-close")?.addEventListener("click", () => { state.heroOpen = false; renderHero(); });
+        hero.querySelector("#hero-copy")?.addEventListener("click", () => {
+          const cur = state.status?.primary_address || "";
+          if (!cur) return;
+          navigator.clipboard.writeText(cur);
+          showToast(`已复制 ${cur}`);
+        });
+      } else {
+        // 已存在：只更新可变片段（代理地址 + close 按钮的存在性），保留 QR / 列表 / 等待提示
+        const proxyEl = hero.querySelector("#hero-proxy");
+        if (proxyEl && proxyEl.textContent !== proxy) proxyEl.textContent = proxy;
+        const existingClose = hero.querySelector("#hero-close");
+        if (state.heroOpen === true && !existingClose) {
+          const btn = document.createElement("button");
+          btn.className = "close-x";
+          btn.id = "hero-close";
+          btn.type = "button";
+          btn.title = "关闭";
+          btn.textContent = "×";
+          btn.addEventListener("click", () => { state.heroOpen = false; renderHero(); });
+          hero.insertBefore(btn, hero.firstChild);
+        } else if (state.heroOpen !== true && existingClose) {
+          existingClose.remove();
+        }
+      }
+
+      // load QR async (loadHeroQr 内部 url-去重，幂等)
       if (state.status?.qr_url) loadHeroQr(state.status.qr_url);
       else fetchStatus().then(() => state.status?.qr_url && loadHeroQr(state.status.qr_url));
     }
     let heroQrUrl = null;
     async function loadHeroQr(url) {
-      if (url === heroQrUrl) return;
+      const target = document.getElementById("hero-qr");
+      if (!target) return;
+      // 已经显示同一个 URL 的 SVG → 跳过
+      if (url === heroQrUrl && target.querySelector("svg")) return;
       try {
         const r = await fetch(url, { cache: "no-store" });
         if (r.ok) {
-          document.getElementById("hero-qr").innerHTML = await r.text();
+          const t2 = document.getElementById("hero-qr");
+          if (t2) t2.innerHTML = await r.text();
           heroQrUrl = url;
         }
       } catch {}
