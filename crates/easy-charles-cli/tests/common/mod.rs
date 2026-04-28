@@ -33,3 +33,32 @@ pub async fn start_runtime() -> std::net::SocketAddr {
     });
     rx.await.expect("ready")
 }
+
+use bytes::Bytes;
+use http_body_util::{BodyExt, Empty};
+use hyper::body::Incoming;
+use hyper::{Method, Request, StatusCode, Uri};
+use hyper_util::client::legacy::{
+    connect::HttpConnector,
+    Client as LegacyClient,
+};
+use hyper_util::rt::TokioExecutor;
+
+pub async fn http(addr: std::net::SocketAddr, method: Method, path: &str) -> (StatusCode, Bytes) {
+    let client: LegacyClient<HttpConnector, Empty<Bytes>> =
+        LegacyClient::builder(TokioExecutor::new())
+            .build(HttpConnector::new());
+    let uri: Uri = format!("http://{addr}{path}").parse().expect("uri");
+    let req = Request::builder()
+        .method(method)
+        .uri(uri)
+        .body(Empty::<Bytes>::new())
+        .expect("request");
+    let resp: hyper::Response<Incoming> = client.request(req).await.expect("request");
+    let status = resp.status();
+    let body = BodyExt::collect(resp.into_body())
+        .await
+        .expect("body")
+        .to_bytes();
+    (status, body)
+}

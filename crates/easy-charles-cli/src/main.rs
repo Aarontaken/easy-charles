@@ -57,6 +57,7 @@ async fn main() -> std::process::ExitCode {
         Command::Sessions { command } => sessions_command(command).await,
         Command::Devices { command } => devices_command(command).await,
         Command::Status { server, json } => status_command(server, json).await,
+        Command::Check { server, json } => check_command(server, json).await,
     };
 
     match result {
@@ -290,6 +291,16 @@ async fn sessions_command(command: SessionsCommand) -> Result<(), exit::CliError
             Ok(())
         }
     }
+}
+
+async fn check_command(server: String, json: bool) -> Result<(), exit::CliError> {
+    let body = client::fetch_text(&server, "/check").await?;
+    if json {
+        println!("{body}");
+    } else {
+        println!("ok ({server})");
+    }
+    Ok(())
 }
 
 async fn status_command(server: String, json: bool) -> Result<(), exit::CliError> {
