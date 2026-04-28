@@ -25,6 +25,9 @@ Useful flags:
 - `--upstream-proxy HOST:PORT` — forward all captured traffic through an
   existing proxy (ClashX / Surge / mihomo). Required when an existing
   TUN-mode tool would otherwise re-intercept easy-charles itself.
+- `--ready-file PATH` — write a small JSON file (atomically) once the
+  daemon is bound, so an automation agent can poll and then read the
+  effective `primary_address`, `listen`, `cert_url`, and `pid`.
 
 ## Goals
 
@@ -143,6 +146,59 @@ What is **not** implemented yet (tracked in `docs/architecture.md`):
   in-memory implementation exists)
 - curl export / favorites
 - websocket inspection, throttling, rewrite rules
+
+## For agents / automation
+
+The CLI is designed to be driven by an automation agent end-to-end without
+scraping human-readable output. Every command that talks to a running
+daemon supports `--json` for machine-readable output, exits with a graded
+exit code, and avoids prompts.
+
+### Boot the daemon and wait for readiness
+
+```bash
+easy-charles start --no-open --listen 127.0.0.1:8888 \
+    --ready-file /tmp/easy-charles.ready &
+while [ ! -f /tmp/easy-charles.ready ]; do sleep 0.1; done
+cat /tmp/easy-charles.ready
+# {
+#   "cert_url":       "http://127.0.0.1:8888/cert",
+#   "listen":         "127.0.0.1:8888",
+#   "pid":            12345,
+#   "primary_address":"127.0.0.1:8888"
+# }
+```
+
+The ready file is written **atomically** (tmp + rename + fsync), so
+agents can poll for its existence and trust whatever they read. If the
+write fails (bad path, permission denied) the daemon exits with code 3
+rather than silently leaving the agent waiting forever.
+
+### Probe / introspect / list / clear (all support `--json`)
+
+```bash
+easy-charles check                            # exit 0 if reachable, 2 if not
+easy-charles status   --json                  # primary address, cert URL, allowlist, loopback flag
+easy-charles devices  list   --json           # phones / mac apps that have connected
+easy-charles sessions list   --json           # captured HTTP sessions, with optional filters
+easy-charles sessions show   --id <id> --json # full request/response for one session
+easy-charles sessions clear                   # drop all captured sessions
+```
+
+Every read command accepts `--server HOST:PORT` (default `127.0.0.1:8888`)
+so agents can talk to a non-default daemon.
+
+### Exit codes
+
+| Code | Meaning |
+|------|---------|
+| 0    | Success |
+| 1    | Usage / argument error (matches `clap`'s default) |
+| 2    | Daemon is unreachable at the given `--server` |
+| 3    | Daemon returned an error or malformed response |
+| 4    | Resource not found (e.g. `sessions show --id <missing>`) |
+
+Agents should branch on these instead of parsing stderr.
 
 ## Development
 

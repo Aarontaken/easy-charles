@@ -156,22 +156,41 @@ Some Android apps use certificate pinning. The MVP should clearly label those fa
 
 If CLI support matters later, it should matter now.
 
-The CLI should eventually support commands like:
+Today the CLI ships these commands, all designed to be driven by either a
+human at the terminal or an automation agent:
 
 ```bash
-easy-charles start --listen 0.0.0.0:8888
-easy-charles cert install
-easy-charles sessions list --host api.example.com
-easy-charles sessions export --format har --out capture.har
-easy-charles replay --session <id>
+# Daemon control
+easy-charles start [--no-open] [--listen HOST:PORT] [--allow-client SPEC]
+                   [--upstream-proxy HOST:PORT] [--ready-file PATH]
+easy-charles cert export --out ca.pem
+
+# Probes (agent-friendly: --json + graded exit codes 0/2/3)
+easy-charles check    [--server HOST:PORT] [--json]
+easy-charles status   [--server HOST:PORT] [--json]
+easy-charles devices  list [--server HOST:PORT] [--json]
+
+# Captured-session inspection
+easy-charles sessions list  [--host ..] [--method ..] [--status ..] [--path ..] [--json]
+easy-charles sessions show  --id <id> [--json]
+easy-charles sessions clear [--json]
+easy-charles sessions export --format json|har --out capture.har
+```
+
+Aspirational commands not yet implemented:
+
+```bash
+easy-charles replay --session <id>      # planned
+easy-charles cert install               # planned
 ```
 
 This pushes the project toward:
 
 - stable config objects
 - explicit service boundaries
-- machine-readable output
-- fewer UI-only assumptions
+- machine-readable output (every read command supports `--json`)
+- graded exit codes (0 ok / 1 usage / 2 unreachable / 3 daemon error / 4 not found)
+- zero prompts, so agents can drive the entire workflow end-to-end
 
 ## 7. Data Model
 
