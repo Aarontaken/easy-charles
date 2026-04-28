@@ -21,5 +21,6 @@ hyper-util.workspace = true
 rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+thiserror = "1"
 tokio.workspace = true
 webbrowser = "1"

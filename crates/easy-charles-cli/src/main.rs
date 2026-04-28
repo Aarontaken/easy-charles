@@ -22,10 +22,21 @@ use crate::output::print_sessions_table;
 async fn main() -> std::process::ExitCode {
     if ring::default_provider().install_default().is_err() {
         eprintln!("error: failed to install rustls crypto provider");
-        return std::process::ExitCode::from(exit::ExitCode::Generic.into_raw());
+        return std::process::ExitCode::from(exit::ExitCode::Usage.into_raw());
     }
 
-    let cli = Cli::parse();
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(error) => {
+            // Let clap write its own pretty message (help / version / error) to stdout/stderr.
+            let _ = error.print();
+            let code = match error.kind() {
+                clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayVersion => 0,
+                _ => exit::ExitCode::Usage.into_raw(),
+            };
+            return std::process::ExitCode::from(code);
+        }
+    };
     let command = cli.command.unwrap_or(Command::Start {
         listen: "0.0.0.0:8888".to_string(),
         upstream_proxy: None,
@@ -34,14 +45,16 @@ async fn main() -> std::process::ExitCode {
         // NOTE: Task 8 will add `ready_file` to Start; that task will also add `ready_file: None,` here.
     });
 
-    let result = match command {
+    let result: Result<(), exit::CliError> = match command {
         Command::Start {
             listen,
             upstream_proxy,
             allow_client,
             no_open,
-        } => start_command(listen, upstream_proxy, allow_client, no_open).await,
-        Command::Cert { command } => cert_command(command),
+        } => start_command(listen, upstream_proxy, allow_client, no_open)
+            .await
+            .map_err(Into::into),
+        Command::Cert { command } => cert_command(command).map_err(Into::into),
         Command::Sessions { command } => sessions_command(command).await,
     };
 
@@ -49,7 +62,7 @@ async fn main() -> std::process::ExitCode {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("error: {error:#}");
-            std::process::ExitCode::from(exit::ExitCode::Generic.into_raw())
+            std::process::ExitCode::from(error.exit_code().into_raw())
         }
     }
 }
@@ -187,7 +200,7 @@ fn cert_command(command: CertCommand) -> Result<()> {
     }
 }
 
-async fn sessions_command(command: SessionsCommand) -> Result<()> {
+async fn sessions_command(command: SessionsCommand) -> Result<(), exit::CliError> {
     match command {
         SessionsCommand::List {
             server,
@@ -229,7 +242,9 @@ async fn sessions_command(command: SessionsCommand) -> Result<()> {
         SessionsCommand::Show { id, server } => {
             let path = format!("/__easy_charles_api/sessions/{id}");
             let session: Session = fetch_json(&server, &path).await?;
-            println!("{}", serde_json::to_string_pretty(&session)?);
+            let pretty = serde_json::to_string_pretty(&session)
+                .map_err(|e| client::ClientError::Other(e.into()))?;
+            println!("{pretty}");
             Ok(())
         }
         SessionsCommand::Export {
@@ -243,9 +258,10 @@ async fn sessions_command(command: SessionsCommand) -> Result<()> {
             )
             .await?;
             if let Some(parent) = out.parent() {
-                fs::create_dir_all(parent)?;
+                fs::create_dir_all(parent)
+                    .map_err(|e| client::ClientError::Other(e.into()))?;
             }
-            fs::write(&out, body)?;
+            fs::write(&out, body).map_err(|e| client::ClientError::Other(e.into()))?;
             println!("exported sessions to {}", out.display());
             Ok(())
         }
