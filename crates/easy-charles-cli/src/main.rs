@@ -255,6 +255,20 @@ async fn sessions_command(command: SessionsCommand) -> Result<(), exit::CliError
             println!("{}", output::render_session_detail(&session, mode)?);
             Ok(())
         }
+        SessionsCommand::Clear { server, json } => {
+            let raw = client::delete_text(&server, "/__easy_charles_api/sessions").await?;
+            let value: serde_json::Value = serde_json::from_str(&raw)
+                .map_err(|e| client::ClientError::Other(e.into()))?;
+            if json {
+                let pretty = serde_json::to_string_pretty(&value)
+                    .map_err(|e| client::ClientError::Other(e.into()))?;
+                println!("{pretty}");
+            } else {
+                let n = value.get("cleared").and_then(|v| v.as_u64()).unwrap_or(0);
+                println!("cleared {n} sessions");
+            }
+            Ok(())
+        }
         SessionsCommand::Export {
             format,
             out,

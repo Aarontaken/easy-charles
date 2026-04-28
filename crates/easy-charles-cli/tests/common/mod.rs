@@ -1,0 +1,35 @@
+#![allow(dead_code)]
+
+use std::sync::{Arc, Once};
+
+use easy_charles_core::config::ProxyConfig;
+use easy_charles_core::storage::MemorySessionStore;
+use easy_charles_proxy::ProxyRuntime;
+use rustls::crypto::ring;
+
+static CRYPTO: Once = Once::new();
+
+pub fn install_crypto() {
+    CRYPTO.call_once(|| {
+        let _ = ring::default_provider().install_default();
+    });
+}
+
+pub async fn start_runtime() -> std::net::SocketAddr {
+    install_crypto();
+    let config = ProxyConfig {
+        listen_addr: "127.0.0.1:0".into(),
+        ..ProxyConfig::default()
+    };
+    let store = Arc::new(MemorySessionStore::new(config.max_sessions));
+    let runtime = ProxyRuntime::new(config, store).expect("runtime");
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    tokio::spawn(async move {
+        let _ = runtime
+            .run_with_ready(move |addr| {
+                let _ = tx.send(addr);
+            })
+            .await;
+    });
+    rx.await.expect("ready")
+}

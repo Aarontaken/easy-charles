@@ -47,7 +47,6 @@ pub async fn fetch_text(server: &str, path: &str) -> Result<String, ClientError>
     handle_response(response, path).await
 }
 
-#[allow(dead_code)] // wired up by a later task; keep here so client.rs owns all HTTP verbs.
 pub async fn delete_text(server: &str, path: &str) -> Result<String, ClientError> {
     let client: Client<HttpConnector, http_body_util::Empty<Bytes>> =
         Client::builder(TokioExecutor::new()).build(HttpConnector::new());

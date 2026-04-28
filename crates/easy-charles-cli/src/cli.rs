@@ -82,6 +82,12 @@ pub enum SessionsCommand {
         #[arg(long, help = "Emit machine-readable JSON instead of a table")]
         json: bool,
     },
+    Clear {
+        #[arg(long, default_value = "127.0.0.1:8888")]
+        server: String,
+        #[arg(long, help = "Emit machine-readable JSON instead of a human message")]
+        json: bool,
+    },
     Export {
         #[arg(long, value_enum, default_value = "json")]
         format: ExportFormat,
