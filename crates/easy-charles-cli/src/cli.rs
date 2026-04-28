@@ -52,6 +52,12 @@ pub enum Command {
         #[command(subcommand)]
         command: DevicesCommand,
     },
+    Status {
+        #[arg(long, default_value = "127.0.0.1:8888")]
+        server: String,
+        #[arg(long, help = "Emit machine-readable JSON instead of a human summary")]
+        json: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]

@@ -121,6 +121,46 @@ fn render_devices_human(payload: &serde_json::Value) -> String {
     table.to_string()
 }
 
+pub fn render_status(payload: &serde_json::Value, mode: OutputMode) -> Result<String, ClientError> {
+    match mode {
+        OutputMode::Json => serde_json::to_string_pretty(payload)
+            .map_err(|e| ClientError::Other(e.into())),
+        OutputMode::Human => Ok(render_status_human(payload)),
+    }
+}
+
+fn render_status_human(payload: &serde_json::Value) -> String {
+    let empty_arr = vec![];
+    let primary = payload.get("primary_address").and_then(|v| v.as_str()).unwrap_or("-");
+    let cert = payload.get("cert_url").and_then(|v| v.as_str()).unwrap_or("-");
+    let allow = payload
+        .get("allowlist")
+        .and_then(|v| v.as_array())
+        .unwrap_or(&empty_arr)
+        .iter()
+        .filter_map(|v| v.as_str().map(|s| s.to_string()))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let loopback = payload
+        .get("loopback_only")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let allow_label = if allow.is_empty() {
+        if loopback {
+            "(any local client)".to_string()
+        } else {
+            "(unrestricted)".to_string()
+        }
+    } else {
+        allow
+    };
+
+    format!(
+        "primary:    {primary}\ncert:       {cert}\nallowlist:  {allow_label}\nloopback:   {}",
+        if loopback { "yes" } else { "no" },
+    )
+}
+
 fn render_session_human(s: &Session) -> String {
     let mut out = String::new();
     let _ = writeln!(
@@ -286,5 +326,46 @@ mod tests {
         assert!(out.contains("1.2.3.4"), "got: {out}");
         assert!(out.contains("no"), "got: {out}");
         assert!(out.contains(" - "), "expected dash fallback for missing fields, got: {out}");
+    }
+
+    #[test]
+    fn status_human_renders_primary_and_cert() {
+        let p = serde_json::json!({
+            "primary_address": "10.0.0.5:8888",
+            "cert_url": "http://10.0.0.5:8888/cert",
+            "allowlist": ["lan"],
+            "loopback_only": false,
+        });
+        let s = render_status(&p, OutputMode::Human).expect("ok");
+        assert!(s.contains("10.0.0.5:8888"), "got: {s}");
+        assert!(s.contains("/cert"), "got: {s}");
+        assert!(s.contains("lan"), "got: {s}");
+        assert!(s.contains("loopback:   no"), "got: {s}");
+    }
+
+    #[test]
+    fn status_human_handles_empty_allowlist() {
+        let p = serde_json::json!({
+            "primary_address": "127.0.0.1:8888",
+            "cert_url": "http://127.0.0.1:8888/cert",
+            "allowlist": [],
+            "loopback_only": true,
+        });
+        let s = render_status(&p, OutputMode::Human).expect("ok");
+        assert!(s.contains("(any local client)"), "got: {s}");
+        assert!(s.contains("loopback:   yes"), "got: {s}");
+    }
+
+    #[test]
+    fn status_human_empty_allowlist_non_loopback_marked_unrestricted() {
+        let p = serde_json::json!({
+            "primary_address": "10.0.0.5:8888",
+            "cert_url": "http://10.0.0.5:8888/cert",
+            "allowlist": [],
+            "loopback_only": false,
+        });
+        let s = render_status(&p, OutputMode::Human).expect("ok");
+        assert!(s.contains("(unrestricted)"), "got: {s}");
+        assert!(s.contains("loopback:   no"), "got: {s}");
     }
 }

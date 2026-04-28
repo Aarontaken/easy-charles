@@ -56,6 +56,7 @@ async fn main() -> std::process::ExitCode {
         Command::Cert { command } => cert_command(command).map_err(Into::into),
         Command::Sessions { command } => sessions_command(command).await,
         Command::Devices { command } => devices_command(command).await,
+        Command::Status { server, json } => status_command(server, json).await,
     };
 
     match result {
@@ -289,6 +290,15 @@ async fn sessions_command(command: SessionsCommand) -> Result<(), exit::CliError
             Ok(())
         }
     }
+}
+
+async fn status_command(server: String, json: bool) -> Result<(), exit::CliError> {
+    let body = client::fetch_text(&server, "/__easy_charles_api/status").await?;
+    let value: serde_json::Value = serde_json::from_str(&body)
+        .map_err(|e| client::ClientError::Other(e.into()))?;
+    let mode = if json { output::OutputMode::Json } else { output::OutputMode::Human };
+    println!("{}", output::render_status(&value, mode)?);
+    Ok(())
 }
 
 async fn devices_command(command: cli::DevicesCommand) -> Result<(), exit::CliError> {
