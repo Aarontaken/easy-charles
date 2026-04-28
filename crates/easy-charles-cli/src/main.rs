@@ -4,6 +4,7 @@ mod exit;
 mod output;
 
 use std::fs;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::{anyhow, Result};
@@ -41,7 +42,7 @@ async fn main() -> std::process::ExitCode {
         upstream_proxy: None,
         allow_client: Vec::new(),
         no_open: false,
-        // NOTE: Task 8 will add `ready_file` to Start; that task will also add `ready_file: None,` here.
+        ready_file: None,
     });
 
     let result: Result<(), exit::CliError> = match command {
@@ -50,7 +51,8 @@ async fn main() -> std::process::ExitCode {
             upstream_proxy,
             allow_client,
             no_open,
-        } => start_command(listen, upstream_proxy, allow_client, no_open)
+            ready_file,
+        } => start_command(listen, upstream_proxy, allow_client, no_open, ready_file)
             .await
             .map_err(Into::into),
         Command::Cert { command } => cert_command(command).map_err(Into::into),
@@ -74,6 +76,7 @@ async fn start_command(
     upstream_proxy: Option<String>,
     allow_client: Vec<String>,
     no_open: bool,
+    ready_file: Option<PathBuf>,
 ) -> Result<()> {
     let upstream_proxy = upstream_proxy
         .map(|raw| UpstreamProxyConfig::parse(&raw).map_err(|error| anyhow!(error)))
@@ -165,8 +168,24 @@ async fn start_command(
     }
 
     let primary_for_browser = suggested.first().cloned();
+    let primary_for_ready = primary_for_browser.clone();
+    let listen_for_ready = listen.clone();
     runtime
         .run_with_ready(move |_local_addr| {
+            if let Some(path) = ready_file.as_ref() {
+                if let Err(e) = write_ready_file(
+                    path,
+                    primary_for_ready.as_deref(),
+                    &listen_for_ready,
+                ) {
+                    eprintln!(
+                        "error: failed to write ready file {}: {e}",
+                        path.display()
+                    );
+                    std::process::exit(exit::ExitCode::DaemonError.into_raw() as i32);
+                }
+            }
+
             if no_open {
                 return;
             }
@@ -180,6 +199,35 @@ async fn start_command(
             }
         })
         .await
+}
+
+fn write_ready_file(
+    path: &std::path::Path,
+    primary: Option<&str>,
+    listen: &str,
+) -> std::io::Result<()> {
+    use std::io::Write;
+
+    let primary = primary.unwrap_or(listen);
+    let payload = serde_json::json!({
+        "primary_address": primary,
+        "listen": listen,
+        "cert_url": format!("http://{primary}/cert"),
+        "pid": std::process::id(),
+    });
+    let body = serde_json::to_vec_pretty(&payload).map_err(std::io::Error::other)?;
+    let tmp = path.with_extension("tmp");
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    let mut f = std::fs::File::create(&tmp)?;
+    f.write_all(&body)?;
+    f.sync_all()?;
+    drop(f);
+    std::fs::rename(&tmp, path)?;
+    Ok(())
 }
 
 fn listen_port(listen: &str) -> &str {

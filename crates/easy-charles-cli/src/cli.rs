@@ -39,6 +39,14 @@ pub enum Command {
         /// Do NOT open the WebUI in the default browser after startup.
         #[arg(long = "no-open", default_value_t = false)]
         no_open: bool,
+        /// Atomically write a small JSON payload to this path once the proxy
+        /// is bound and ready to serve traffic. Useful for agent automation:
+        /// poll this file's existence to know when the daemon is ready.
+        /// The file is written via a tmp+rename so partial reads are impossible.
+        /// Schema: { "primary_address": "host:port", "listen": "host:port",
+        ///           "cert_url": "http://host:port/cert", "pid": <u32> }
+        #[arg(long, value_name = "PATH")]
+        ready_file: Option<PathBuf>,
     },
     Cert {
         #[command(subcommand)]
