@@ -55,6 +55,7 @@ async fn main() -> std::process::ExitCode {
             .map_err(Into::into),
         Command::Cert { command } => cert_command(command).map_err(Into::into),
         Command::Sessions { command } => sessions_command(command).await,
+        Command::Devices { command } => devices_command(command).await,
     };
 
     match result {
@@ -285,6 +286,23 @@ async fn sessions_command(command: SessionsCommand) -> Result<(), exit::CliError
             }
             fs::write(&out, body).map_err(|e| client::ClientError::Other(e.into()))?;
             println!("exported sessions to {}", out.display());
+            Ok(())
+        }
+    }
+}
+
+async fn devices_command(command: cli::DevicesCommand) -> Result<(), exit::CliError> {
+    match command {
+        cli::DevicesCommand::List { server, json } => {
+            let body = client::fetch_text(&server, "/__easy_charles_api/devices").await?;
+            let value: serde_json::Value = serde_json::from_str(&body)
+                .map_err(|e| client::ClientError::Other(e.into()))?;
+            let mode = if json {
+                output::OutputMode::Json
+            } else {
+                output::OutputMode::Human
+            };
+            println!("{}", output::render_devices(&value, mode)?);
             Ok(())
         }
     }

@@ -48,6 +48,10 @@ pub enum Command {
         #[command(subcommand)]
         command: SessionsCommand,
     },
+    Devices {
+        #[command(subcommand)]
+        command: DevicesCommand,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -111,4 +115,14 @@ impl ExportFormat {
             Self::Har => "har",
         }
     }
+}
+
+#[derive(Debug, Subcommand)]
+pub enum DevicesCommand {
+    List {
+        #[arg(long, default_value = "127.0.0.1:8888")]
+        server: String,
+        #[arg(long, help = "Emit machine-readable JSON instead of a table")]
+        json: bool,
+    },
 }

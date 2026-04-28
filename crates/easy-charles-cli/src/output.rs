@@ -61,6 +61,66 @@ fn render_sessions_table(sessions: &[SessionSummary]) -> String {
     table.to_string()
 }
 
+pub fn render_devices(
+    payload: &serde_json::Value,
+    mode: OutputMode,
+) -> Result<String, ClientError> {
+    match mode {
+        OutputMode::Json => {
+            serde_json::to_string_pretty(payload).map_err(|e| ClientError::Other(e.into()))
+        }
+        OutputMode::Human => Ok(render_devices_human(payload)),
+    }
+}
+
+fn render_devices_human(payload: &serde_json::Value) -> String {
+    let empty = vec![];
+    let devices = payload
+        .get("devices")
+        .and_then(|v| v.as_array())
+        .unwrap_or(&empty);
+    if devices.is_empty() {
+        return "no devices connected yet".to_string();
+    }
+    let mut table = Table::new();
+    table
+        .load_preset(UTF8_FULL)
+        .set_content_arrangement(ContentArrangement::DynamicFullWidth)
+        .set_header(vec![
+            "IP",
+            "First seen (unix)",
+            "Last seen (unix)",
+            "Requests",
+            "Cert trusted",
+        ]);
+    for d in devices {
+        table.add_row(vec![
+            d.get("ip")
+                .and_then(|v| v.as_str())
+                .unwrap_or("-")
+                .to_string(),
+            d.get("first_seen_unix")
+                .map(|v| v.to_string())
+                .unwrap_or_else(|| "-".into()),
+            d.get("last_seen_unix")
+                .map(|v| v.to_string())
+                .unwrap_or_else(|| "-".into()),
+            d.get("request_count")
+                .map(|v| v.to_string())
+                .unwrap_or_else(|| "-".into()),
+            if d.get("cert_downloaded")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false)
+            {
+                "yes".into()
+            } else {
+                "no".into()
+            },
+        ]);
+    }
+    table.to_string()
+}
+
 fn render_session_human(s: &Session) -> String {
     let mut out = String::new();
     let _ = writeln!(
@@ -174,5 +234,57 @@ mod tests {
         let out = render_session_detail(&session, OutputMode::Human).expect("human");
         assert!(out.contains("GET"), "got: {out}");
         assert!(out.contains("api.example.com"), "got: {out}");
+    }
+
+    #[test]
+    fn devices_human_lists_ip_and_cert_state() {
+        let payload = serde_json::json!({
+            "devices": [{
+                "ip": "192.168.31.42",
+                "first_seen_unix": 1, "last_seen_unix": 2,
+                "request_count": 7, "cert_downloaded": true,
+            }]
+        });
+        let out = render_devices(&payload, OutputMode::Human).expect("ok");
+        assert!(out.contains("192.168.31.42"), "got: {out}");
+        assert!(out.contains("yes"), "got: {out}");
+    }
+
+    #[test]
+    fn devices_human_handles_empty() {
+        let out = render_devices(&serde_json::json!({"devices": []}), OutputMode::Human)
+            .expect("ok");
+        assert_eq!(out, "no devices connected yet");
+    }
+
+    #[test]
+    fn devices_human_lists_multiple_rows() {
+        let payload = serde_json::json!({"devices": [
+            {"ip": "10.0.0.1", "first_seen_unix": 1, "last_seen_unix": 2, "request_count": 1, "cert_downloaded": true},
+            {"ip": "10.0.0.2", "first_seen_unix": 3, "last_seen_unix": 4, "request_count": 2, "cert_downloaded": false},
+        ]});
+        let out = render_devices(&payload, OutputMode::Human).expect("ok");
+        assert!(out.contains("10.0.0.1"), "got: {out}");
+        assert!(out.contains("10.0.0.2"), "got: {out}");
+    }
+
+    #[test]
+    fn devices_human_renders_bracketed_ipv6() {
+        let payload = serde_json::json!({"devices": [{
+            "ip": "[::1]",
+            "first_seen_unix": 1, "last_seen_unix": 2,
+            "request_count": 3, "cert_downloaded": false
+        }]});
+        let out = render_devices(&payload, OutputMode::Human).expect("ok");
+        assert!(out.contains("[::1]"), "got: {out}");
+    }
+
+    #[test]
+    fn devices_human_defaults_when_optional_fields_missing() {
+        let payload = serde_json::json!({"devices": [{"ip": "1.2.3.4"}]});
+        let out = render_devices(&payload, OutputMode::Human).expect("ok");
+        assert!(out.contains("1.2.3.4"), "got: {out}");
+        assert!(out.contains("no"), "got: {out}");
+        assert!(out.contains(" - "), "expected dash fallback for missing fields, got: {out}");
     }
 }
