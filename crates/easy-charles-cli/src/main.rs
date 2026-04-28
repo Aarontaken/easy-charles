@@ -16,7 +16,6 @@ use rustls::crypto::ring;
 
 use crate::cli::{CertCommand, Cli, Command, SessionsCommand};
 use crate::client::{fetch_json, fetch_text, url_encode};
-use crate::output::print_sessions_table;
 
 #[tokio::main]
 async fn main() -> std::process::ExitCode {
@@ -208,6 +207,7 @@ async fn sessions_command(command: SessionsCommand) -> Result<(), exit::CliError
             method,
             status,
             path,
+            json,
         } => {
             let mut params: Vec<(&str, String)> = Vec::new();
             if let Some(host) = host {
@@ -236,15 +236,23 @@ async fn sessions_command(command: SessionsCommand) -> Result<(), exit::CliError
             }
 
             let sessions: Vec<SessionSummary> = fetch_json(&server, &url).await?;
-            print_sessions_table(&sessions);
+            let mode = if json {
+                output::OutputMode::Json
+            } else {
+                output::OutputMode::Human
+            };
+            println!("{}", output::render_sessions(&sessions, mode)?);
             Ok(())
         }
-        SessionsCommand::Show { id, server } => {
+        SessionsCommand::Show { id, server, json } => {
             let path = format!("/__easy_charles_api/sessions/{id}");
             let session: Session = fetch_json(&server, &path).await?;
-            let pretty = serde_json::to_string_pretty(&session)
-                .map_err(|e| client::ClientError::Other(e.into()))?;
-            println!("{pretty}");
+            let mode = if json {
+                output::OutputMode::Json
+            } else {
+                output::OutputMode::Human
+            };
+            println!("{}", output::render_session_detail(&session, mode)?);
             Ok(())
         }
         SessionsCommand::Export {

@@ -71,12 +71,16 @@ pub enum SessionsCommand {
         status: Option<u16>,
         #[arg(long, help = "Filter by request path substring")]
         path: Option<String>,
+        #[arg(long, help = "Emit machine-readable JSON instead of a table")]
+        json: bool,
     },
     Show {
         #[arg(long)]
         id: String,
         #[arg(long, default_value = "127.0.0.1:8888")]
         server: String,
+        #[arg(long, help = "Emit machine-readable JSON instead of a table")]
+        json: bool,
     },
     Export {
         #[arg(long, value_enum, default_value = "json")]
