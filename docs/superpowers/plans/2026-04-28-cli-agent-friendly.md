@@ -5,6 +5,7 @@
 **Goal:** 让 easy-charles CLI 能被自动化 agent 完整驱动："启动 → 等就绪 → 状态/健康检查 → 列设备/清会话 → 跑业务 → 拉 JSON 结果"全程不再依赖 grep banner 或直连 HTTP。
 
 **Architecture:**
+
 - 把 `main.rs` 拆成 `cli/`、`client/`、`output/`、`exit/` 四个模块；行为不变，但每个模块有单元测试。
 - 引入 `ExitCode` 分级（`1` 用法错 / `2` daemon 不可达 / `3` daemon 报错 / `4` 资源不存在），从 `main` 的 `Result<()>` 集中转换。
 - 给所有读类命令加 `--json` 开关；新增 `status`、`check`、`devices list`、`sessions clear` 四个子命令，全部走已有 Web API（不动 `easy-charles-proxy`）。
@@ -51,8 +52,7 @@
 - Create: `crates/easy-charles-cli/src/output.rs`
 - Create: `crates/easy-charles-cli/src/exit.rs`
 - Modify: `crates/easy-charles-cli/src/main.rs`
-
-- [ ] **Step 1: 创建 `cli.rs`，把现有 clap 类型整体搬过去**
+- **Step 1: 创建 `cli.rs`，把现有 clap 类型整体搬过去**
 
 ```rust
 use std::path::PathBuf;
@@ -143,7 +143,7 @@ impl ExportFormat {
 }
 ```
 
-- [ ] **Step 2: 创建 `client.rs`，把 `fetch_text` / `fetch_json` / `url_encode` 搬过去**
+- **Step 2: 创建 `client.rs`，把 `fetch_text` / `fetch_json` / `url_encode` 搬过去**
 
 ```rust
 use anyhow::{Context, Result};
@@ -197,7 +197,7 @@ pub fn url_encode(value: &str) -> String {
 }
 ```
 
-- [ ] **Step 3: 创建 `output.rs`，把 `render_sessions_table` 搬过去**
+- **Step 3: 创建 `output.rs`，把 `render_sessions_table` 搬过去**
 
 ```rust
 use comfy_table::{presets::UTF8_FULL, ContentArrangement, Table};
@@ -234,7 +234,7 @@ pub fn print_sessions_table(sessions: &[SessionSummary]) {
 }
 ```
 
-- [ ] **Step 4: 创建 `exit.rs` 占位（仅 `ExitCode::Generic`，行为不变）**
+- **Step 4: 创建 `exit.rs` 占位（仅 `ExitCode::Generic`，行为不变）**
 
 ```rust
 pub enum ExitCode {
@@ -254,7 +254,7 @@ impl ExitCode {
 
 > 返回 `u8` 是为了与 Task 2 完整版的 `ExitCode` 保持兼容（`std::process::ExitCode::from(u8)` 直接吃 `u8`）。
 
-- [ ] **Step 5: 改写 `main.rs`，仅做 module 装配 + 现有命令调用搬过去**
+- **Step 5: 改写 `main.rs`，仅做 module 装配 + 现有命令调用搬过去**
 
 ```rust
 mod cli;
@@ -319,7 +319,7 @@ async fn main() -> std::process::ExitCode {
 // 在本文件顶部已经声明，不需要重复 import。
 ```
 
-- [ ] **Step 6: 编译并跑现有测试验证 refactor 不影响行为**
+- **Step 6: 编译并跑现有测试验证 refactor 不影响行为**
 
 Run:
 
@@ -330,7 +330,7 @@ cargo test --workspace
 
 Expected: 全部通过；CLI 的 `--help`、`start`、`sessions list/show/export`、`cert export` 行为不变。
 
-- [ ] **Step 7: 手工 smoke 一次（确认拆模块没断 wiring）**
+- **Step 7: 手工 smoke 一次（确认拆模块没断 wiring）**
 
 Run（终端 A）:
 
@@ -347,7 +347,7 @@ curl -s --noproxy '*' http://127.0.0.1:18888/check
 
 Expected: `/check` 返回 JSON `{"status":"ok",...}`；`sessions list` 输出空表格。
 
-- [ ] **Step 8: 提交**
+- **Step 8: 提交**
 
 ```bash
 git add crates/easy-charles-cli/src
@@ -364,8 +364,7 @@ git commit -m "refactor(cli): split main.rs into cli/client/output/exit modules"
 - Modify: `crates/easy-charles-cli/src/client.rs`
 - Modify: `crates/easy-charles-cli/src/main.rs`
 - Modify: `crates/easy-charles-cli/Cargo.toml`（如需显式加 `thiserror`）
-
-- [ ] **Step 1: 在 `client.rs` 写失败的单元测试**
+- **Step 1: 在 `client.rs` 写失败的单元测试**
 
 在 `client.rs` 末尾添加：
 
@@ -388,7 +387,7 @@ mod tests {
 }
 ```
 
-- [ ] **Step 2: 跑测试验证它先红**
+- **Step 2: 跑测试验证它先红**
 
 Run:
 
@@ -398,7 +397,7 @@ cargo test --bin easy-charles client::tests
 
 Expected: FAIL —— `ClientError` 还没定义。
 
-- [ ] **Step 3: 在 `client.rs` 顶部新增 `ClientError`，并改写 `fetch_text` / `fetch_json` 直接返回 `ClientError`**
+- **Step 3: 在 `client.rs` 顶部新增 `ClientError`，并改写 `fetch_text` / `fetch_json` 直接返回 `ClientError`**
 
 `client.rs` 完整替换为：
 
@@ -536,7 +535,7 @@ mod tests {
 
 > **依赖说明：** `thiserror` 通过 `easy-charles-core` 间接传递可用。如果 `cargo build` 报"unresolved import `thiserror`"，把 `thiserror = "1"` 显式加到 `crates/easy-charles-cli/Cargo.toml` 的 `[dependencies]`。
 
-- [ ] **Step 4: 跑测试验证它绿**
+- **Step 4: 跑测试验证它绿**
 
 Run:
 
@@ -546,7 +545,7 @@ cargo test --bin easy-charles client::tests
 
 Expected: 2 个 PASS。
 
-- [ ] **Step 5: 写 `exit.rs` 的失败测试**
+- **Step 5: 写 `exit.rs` 的失败测试**
 
 把 `exit.rs` 替换为：
 
@@ -622,7 +621,7 @@ mod tests {
 }
 ```
 
-- [ ] **Step 6: 跑测试**
+- **Step 6: 跑测试**
 
 Run:
 
@@ -632,7 +631,7 @@ cargo test --bin easy-charles exit::tests
 
 Expected: 3 个新测试全部 PASS。
 
-- [ ] **Step 7: `main.rs` 把 `sessions_command` 的返回类型改为 `Result<(), CliError>`，统一映射 exit code**
+- **Step 7: `main.rs` 把 `sessions_command` 的返回类型改为 `Result<(), CliError>`，统一映射 exit code**
 
 修改 `main.rs`：
 
@@ -670,7 +669,7 @@ async fn sessions_command(command: SessionsCommand) -> Result<(), exit::CliError
 }
 ```
 
-- [ ] **Step 8: 编译 + 集成验证退出码**
+- **Step 8: 编译 + 集成验证退出码**
 
 Run:
 
@@ -681,7 +680,7 @@ cargo test --workspace
 
 Expected: 第二条命令打印一行 unreachable 错误，`exit=2`。
 
-- [ ] **Step 9: 提交**
+- **Step 9: 提交**
 
 ```bash
 git add crates/easy-charles-cli
@@ -697,8 +696,7 @@ git commit -m "feat(cli): exit code classification (1=usage, 2=unreachable, 3=da
 - Modify: `crates/easy-charles-cli/src/cli.rs`
 - Modify: `crates/easy-charles-cli/src/output.rs`
 - Modify: `crates/easy-charles-cli/src/main.rs`
-
-- [ ] **Step 1: 在 `output.rs` 写失败测试**
+- **Step 1: 在 `output.rs` 写失败测试**
 
 ```rust
 #[cfg(test)]
@@ -739,7 +737,7 @@ mod tests {
 
 > 实现这个 task 之前先核对一下 `easy_charles_core::model::SessionSummary` 的字段顺序与命名 —— plan 写于 2026-04-28，如果未来字段有变化，按真实定义微调 fixture。
 
-- [ ] **Step 2: 跑测试验证它先红**
+- **Step 2: 跑测试验证它先红**
 
 Run:
 
@@ -749,7 +747,7 @@ cargo test --bin easy-charles output::tests
 
 Expected: FAIL —— 没有 `OutputMode` / `render_sessions`。
 
-- [ ] **Step 3: 在 `output.rs` 增加 `OutputMode` 与 `render_*`**
+- **Step 3: 在 `output.rs` 增加 `OutputMode` 与 `render_*`**
 
 `output.rs` 完整替换为：
 
@@ -839,7 +837,7 @@ mod tests {
 }
 ```
 
-- [ ] **Step 4: 跑测试**
+- **Step 4: 跑测试**
 
 Run:
 
@@ -849,7 +847,7 @@ cargo test --bin easy-charles output::tests
 
 Expected: PASS。
 
-- [ ] **Step 5: 在 `cli.rs` 给 `Sessions::List` 与 `Sessions::Show` 加 `--json`**
+- **Step 5: 在 `cli.rs` 给 `Sessions::List` 与 `Sessions::Show` 加 `--json`**
 
 ```rust
 SessionsCommand::List {
@@ -864,7 +862,7 @@ SessionsCommand::Show {
 },
 ```
 
-- [ ] **Step 6: 在 `main.rs::sessions_command` 用 `OutputMode`**
+- **Step 6: 在 `main.rs::sessions_command` 用 `OutputMode`**
 
 ```rust
 SessionsCommand::List {
@@ -883,7 +881,7 @@ SessionsCommand::Show { id, server, json } => {
 }
 ```
 
-- [ ] **Step 7: 手工验证两种形态**
+- **Step 7: 手工验证两种形态**
 
 Run（终端 A 起服务，终端 B）:
 
@@ -894,7 +892,7 @@ Run（终端 A 起服务，终端 B）:
 
 Expected: 第一条人类表格，第二条以 `[` 开头的合法 JSON（`| jq` 不报错）。
 
-- [ ] **Step 8: 提交**
+- **Step 8: 提交**
 
 ```bash
 git add crates/easy-charles-cli
@@ -915,7 +913,7 @@ git commit -m "feat(cli): --json output for sessions list/show"
 
 > `client::delete_text` 已在 Task 2 一并实现。
 
-- [ ] **Step 1: 在 `cli.rs::SessionsCommand` 新增 `Clear`**
+- **Step 1: 在 `cli.rs::SessionsCommand` 新增 `Clear`**
 
 ```rust
 Clear {
@@ -926,7 +924,7 @@ Clear {
 },
 ```
 
-- [ ] **Step 2: 在 `main.rs::sessions_command` 处理它**
+- **Step 2: 在 `main.rs::sessions_command` 处理它**
 
 ```rust
 SessionsCommand::Clear { server, json } => {
@@ -943,7 +941,7 @@ SessionsCommand::Clear { server, json } => {
 }
 ```
 
-- [ ] **Step 3: 给 CLI crate 加 `[dev-dependencies] tempfile`（后续 task 也用得上）**
+- **Step 3: 给 CLI crate 加 `[dev-dependencies] tempfile`（后续 task 也用得上）**
 
 修改 `crates/easy-charles-cli/Cargo.toml`，追加：
 
@@ -952,7 +950,7 @@ SessionsCommand::Clear { server, json } => {
 tempfile = "3"
 ```
 
-- [ ] **Step 4: 创建 e2e 共享 `tests/common/mod.rs`**
+- **Step 4: 创建 e2e 共享 `tests/common/mod.rs`**
 
 ```rust
 use std::sync::{Arc, Once};
@@ -990,7 +988,7 @@ pub async fn start_runtime() -> std::net::SocketAddr {
 }
 ```
 
-- [ ] **Step 5: 创建端到端测试 `tests/sessions_clear_e2e.rs`**
+- **Step 5: 创建端到端测试 `tests/sessions_clear_e2e.rs`**
 
 ```rust
 mod common;
@@ -1021,7 +1019,7 @@ async fn sessions_clear_returns_cleared_count() {
 }
 ```
 
-- [ ] **Step 6: 跑端到端测试**
+- **Step 6: 跑端到端测试**
 
 Run:
 
@@ -1031,7 +1029,7 @@ cargo test --test sessions_clear_e2e -- --nocapture
 
 Expected: PASS。
 
-- [ ] **Step 7: 手工验证 CLI 命令**
+- **Step 7: 手工验证 CLI 命令**
 
 Run（终端 A 起服务，终端 B）:
 
@@ -1042,7 +1040,7 @@ Run（终端 A 起服务，终端 B）:
 
 Expected: 第一条 `cleared 0 sessions`，第二条 `{"cleared": 0}`。
 
-- [ ] **Step 8: 提交**
+- **Step 8: 提交**
 
 ```bash
 git add crates/easy-charles-cli
@@ -1058,8 +1056,7 @@ git commit -m "feat(cli): sessions clear command"
 - Modify: `crates/easy-charles-cli/src/cli.rs`
 - Modify: `crates/easy-charles-cli/src/output.rs`
 - Modify: `crates/easy-charles-cli/src/main.rs`
-
-- [ ] **Step 1: 在 `cli.rs::Command` 新增 `Devices`**
+- **Step 1: 在 `cli.rs::Command` 新增 `Devices`**
 
 ```rust
 Devices {
@@ -1082,7 +1079,7 @@ pub enum DevicesCommand {
 }
 ```
 
-- [ ] **Step 2: 在 `output.rs` 加 `render_devices` 与单元测试**
+- **Step 2: 在 `output.rs` 加 `render_devices` 与单元测试**
 
 ```rust
 pub fn render_devices(payload: &serde_json::Value, mode: OutputMode) -> String {
@@ -1151,7 +1148,7 @@ fn devices_human_handles_empty() {
 }
 ```
 
-- [ ] **Step 3: 跑测试**
+- **Step 3: 跑测试**
 
 Run:
 
@@ -1161,7 +1158,7 @@ cargo test --bin easy-charles output::tests
 
 Expected: 旧 + 新共 4 个 PASS。
 
-- [ ] **Step 4: 在 `main.rs` 接命令**
+- **Step 4: 在 `main.rs` 接命令**
 
 ```rust
 Command::Devices { command } => devices_command(command).await,
@@ -1182,7 +1179,7 @@ async fn devices_command(command: cli::DevicesCommand) -> Result<(), exit::CliEr
 }
 ```
 
-- [ ] **Step 5: 手工验证**
+- **Step 5: 手工验证**
 
 Run（启动 daemon 后）:
 
@@ -1193,7 +1190,7 @@ Run（启动 daemon 后）:
 
 Expected: 表格或 JSON；空列表打 `no devices connected yet`。
 
-- [ ] **Step 6: 提交**
+- **Step 6: 提交**
 
 ```bash
 git add crates/easy-charles-cli
@@ -1209,8 +1206,7 @@ git commit -m "feat(cli): devices list command"
 - Modify: `crates/easy-charles-cli/src/cli.rs`
 - Modify: `crates/easy-charles-cli/src/output.rs`
 - Modify: `crates/easy-charles-cli/src/main.rs`
-
-- [ ] **Step 1: 在 `cli.rs::Command` 新增 `Status`**
+- **Step 1: 在 `cli.rs::Command` 新增 `Status`**
 
 ```rust
 Status {
@@ -1221,7 +1217,7 @@ Status {
 },
 ```
 
-- [ ] **Step 2: 在 `output.rs` 加 `render_status` + 单元测试**
+- **Step 2: 在 `output.rs` 加 `render_status` + 单元测试**
 
 ```rust
 pub fn render_status(payload: &serde_json::Value, mode: OutputMode) -> String {
@@ -1271,7 +1267,7 @@ fn status_human_renders_primary_and_cert() {
 }
 ```
 
-- [ ] **Step 3: 跑测试**
+- **Step 3: 跑测试**
 
 Run:
 
@@ -1281,7 +1277,7 @@ cargo test --bin easy-charles output::tests
 
 Expected: 全部 PASS。
 
-- [ ] **Step 4: 在 `main.rs` 接命令**
+- **Step 4: 在 `main.rs` 接命令**
 
 ```rust
 Command::Status { server, json } => status_command(server, json).await,
@@ -1298,7 +1294,7 @@ async fn status_command(server: String, json: bool) -> Result<(), exit::CliError
 }
 ```
 
-- [ ] **Step 5: 手工验证**
+- **Step 5: 手工验证**
 
 ```bash
 ./target/debug/easy-charles status --server 127.0.0.1:18888
@@ -1307,7 +1303,7 @@ async fn status_command(server: String, json: bool) -> Result<(), exit::CliError
 
 Expected: 人类视图列出 primary/cert/allowlist；JSON 视图能被 `jq` 解析。
 
-- [ ] **Step 6: 提交**
+- **Step 6: 提交**
 
 ```bash
 git add crates/easy-charles-cli
@@ -1323,8 +1319,7 @@ git commit -m "feat(cli): status command"
 - Modify: `crates/easy-charles-cli/src/cli.rs`
 - Modify: `crates/easy-charles-cli/src/main.rs`
 - Create: `crates/easy-charles-cli/tests/check_e2e.rs`
-
-- [ ] **Step 1: 在 `cli.rs::Command` 新增 `Check`**
+- **Step 1: 在 `cli.rs::Command` 新增 `Check`**
 
 ```rust
 Check {
@@ -1335,7 +1330,7 @@ Check {
 },
 ```
 
-- [ ] **Step 2: 在 `main.rs` 接命令**
+- **Step 2: 在 `main.rs` 接命令**
 
 ```rust
 Command::Check { server, json } => check_command(server, json).await,
@@ -1355,7 +1350,7 @@ async fn check_command(server: String, json: bool) -> Result<(), exit::CliError>
 
 > 行为说明：daemon 不可达 → `ClientError::Unreachable` → `ExitCode::Unreachable`(2)。这就是 agent 想要的"check 退码 0/2"。
 
-- [ ] **Step 3: 写 e2e `tests/check_e2e.rs`**
+- **Step 3: 写 e2e `tests/check_e2e.rs`**
 
 ```rust
 mod common;
@@ -1377,7 +1372,7 @@ async fn check_against_running_runtime_succeeds() {
 }
 ```
 
-- [ ] **Step 4: 跑全部 e2e**
+- **Step 4: 跑全部 e2e**
 
 Run:
 
@@ -1387,7 +1382,7 @@ cargo test --tests
 
 Expected: 两个 e2e 都 PASS。
 
-- [ ] **Step 5: 手工验证退码**
+- **Step 5: 手工验证退码**
 
 Run:
 
@@ -1398,7 +1393,7 @@ Run:
 
 Expected: 第一条 `ok (127.0.0.1:18888)` 且 `exit=0`；第二条打印 unreachable 错误且 `exit=2`。
 
-- [ ] **Step 6: 提交**
+- **Step 6: 提交**
 
 ```bash
 git add crates/easy-charles-cli
@@ -1415,8 +1410,7 @@ git commit -m "feat(cli): check command with 0/2 exit code"
 - Create: `crates/easy-charles-cli/src/ready_file.rs`
 - Modify: `crates/easy-charles-cli/src/main.rs`
 - Create: `crates/easy-charles-cli/tests/ready_file_e2e.rs`
-
-- [ ] **Step 1: 在 `cli.rs::Command::Start` 加字段**
+- **Step 1: 在 `cli.rs::Command::Start` 加字段**
 
 ```rust
 #[arg(long = "ready-file", value_name = "PATH",
@@ -1426,7 +1420,7 @@ ready_file: Option<std::path::PathBuf>,
 
 > **同时**修改 `main.rs` 中 `cli.command.unwrap_or(Command::Start { ... })` 的默认构造，追加 `ready_file: None,`。否则编译会报"missing field"。
 
-- [ ] **Step 2: 创建 `src/ready_file.rs` 与单元测试**
+- **Step 2: 创建 `src/ready_file.rs` 与单元测试**
 
 ```rust
 use std::fs;
@@ -1515,7 +1509,7 @@ mod tests {
 
 `main.rs` 顶部 `mod ready_file;` 声明。
 
-- [ ] **Step 3: 跑单元测试**
+- **Step 3: 跑单元测试**
 
 Run:
 
@@ -1525,7 +1519,7 @@ cargo test --bin easy-charles ready_file
 
 Expected: 2 个 PASS。
 
-- [ ] **Step 4: 在 `main.rs::start_command` 用 `ReadyInfo`**
+- **Step 4: 在 `main.rs::start_command` 用 `ReadyInfo`**
 
 `start_command` 增加 `ready_file: Option<PathBuf>` 形参，并在 `run_with_ready` 回调里写文件：
 
@@ -1574,7 +1568,7 @@ Command::Start {
     .map_err(Into::into),
 ```
 
-- [ ] **Step 5: 写端到端测试 `tests/ready_file_e2e.rs`**
+- **Step 5: 写端到端测试 `tests/ready_file_e2e.rs`**
 
 ```rust
 mod common;
@@ -1630,7 +1624,7 @@ async fn start_writes_ready_file_with_listen_and_pid() {
 
 > 提示：`--listen 127.0.0.1:0` 让内核分配端口。`primary_address` 在这种场景下可能仍是 `127.0.0.1:0`（因为 `suggested_bind_addresses` 不查实际 `local_addr`），这是已知 corner case，不在本任务的修复范围内，断言只保留 `pid` + `listen`。
 
-- [ ] **Step 6: 跑 e2e**
+- **Step 6: 跑 e2e**
 
 Run:
 
@@ -1640,7 +1634,7 @@ cargo test --test ready_file_e2e -- --nocapture
 
 Expected: PASS。
 
-- [ ] **Step 7: 手工验证 agent 流程**
+- **Step 7: 手工验证 agent 流程**
 
 Run:
 
@@ -1656,7 +1650,7 @@ kill $PID
 
 Expected: `cat "$RF"` 一行 JSON，含 `listen` / `pid`；`check` 返回 `ok` 且 `exit=0`。
 
-- [ ] **Step 8: 提交**
+- **Step 8: 提交**
 
 ```bash
 git add crates/easy-charles-cli
@@ -1671,12 +1665,11 @@ git commit -m "feat(cli): start --ready-file writes atomic JSON readiness signal
 
 - Modify: `README.md`
 - Modify: `docs/architecture.md`
-
-- [ ] **Step 1: README 加 "For agents" 一节**
+- **Step 1: README 加 "For agents" 一节**
 
 在 `README.md` 末尾追加（保持现有风格）：
 
-````markdown
+```markdown
 ## For agents / automation
 
 `easy-charles` 现在能被脚本/AI agent 完整驱动，不再依赖解析 stdout。
@@ -1726,9 +1719,9 @@ easy-charles sessions clear --json     # {"cleared": 17}
 | 4 | 资源不存在（404，例如 `sessions show --id` 找不到） |
 
 `easy-charles check --server <host:port>` 是健康探针的快捷方式：返回 0 即可继续，返回 2 表示需要先 `start`。
-````
+```
 
-- [ ] **Step 2: `docs/architecture.md` 在 CLI 章节末尾追加新命令清单**
+- **Step 2: `docs/architecture.md` 在 CLI 章节末尾追加新命令清单**
 
 在 `docs/architecture.md` 找到描述 CLI 子命令的段落（搜索 `sessions list`），在该列表后追加：
 
@@ -1742,7 +1735,7 @@ easy-charles sessions clear --json     # {"cleared": 17}
 退出码：`1` 用法错；`2` daemon 不可达；`3` daemon 返回错误；`4` 资源不存在（404）。
 ```
 
-- [ ] **Step 3: 提交**
+- **Step 3: 提交**
 
 ```bash
 git add README.md docs/architecture.md
@@ -1755,7 +1748,7 @@ git commit -m "docs: cli agent-friendly commands, --json, exit codes, --ready-fi
 
 **Files:** (no file changes)
 
-- [ ] **Step 1: 跑全套测试**
+- **Step 1: 跑全套测试**
 
 Run:
 
@@ -1767,7 +1760,7 @@ cargo clippy --all-targets -- -D warnings
 
 Expected: 全部通过，`clippy` 无 warning。
 
-- [ ] **Step 2: 端到端 agent 流程冒烟**
+- **Step 2: 端到端 agent 流程冒烟**
 
 Run:
 
@@ -1793,8 +1786,7 @@ Expected:
 - `check exit=0`
 - `show exit=4`
 - `check unreachable exit=2`
-
-- [ ] **Step 3: 提交（如有 lint/clippy 修复）**
+- **Step 3: 提交（如有 lint/clippy 修复）**
 
 ```bash
 git add -A
@@ -1815,3 +1807,4 @@ git commit -m "chore: clippy fixes after agent-friendly CLI"
 - `start --json-events`（每行一个事件流，比 `--ready-file` 更细粒度）
 - `sessions replay --id`（请求重放）
 - `start --upstream-proxy socks5://...`
+
