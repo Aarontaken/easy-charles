@@ -451,7 +451,7 @@
     </header>
 
     <div class="toolbar">
-      <input id="search" type="search" placeholder="搜索 host / path / method / status">
+      <input id="search" type="search" placeholder="搜索：host:api  status:5xx  mime:json  device:192.168.31.55  method:POST">
       <button class="clear-btn" id="clear-btn" type="button" title="清空所有 session">🗑 清理</button>
       <div class="seg">
         <button id="seg-all" aria-pressed="true" type="button">全部 (0)</button>
@@ -684,6 +684,63 @@
       if (bytes < 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
       return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`;
     }
+
+    // ===== search lexer (task 15) ================================
+    const MIME_ALIAS = {
+      json: ['application/json'],
+      html: ['text/html'],
+      css:  ['text/css'],
+      js:   ['application/javascript', 'text/javascript'],
+      img:  ['image/'],
+      image: ['image/'],
+      video: ['video/'],
+      audio: ['audio/'],
+      font: ['font/', 'application/font-'],
+      xml:  ['application/xml', 'text/xml'],
+      form: ['application/x-www-form-urlencoded', 'multipart/form-data'],
+    };
+
+    function parseSearch(input) {
+      const tokens = (input || '').split(/\s+/).filter(Boolean);
+      const out = { host: [], path: [], method: [], status: [], status_class: [], mime: [], device: [], hasOr: false };
+      for (const tok of tokens) {
+        if (tok.toUpperCase() === 'OR') { out.hasOr = true; continue; }
+        const m = tok.match(/^([a-z]+):(.+)$/i);
+        if (m) {
+          const key = m[1].toLowerCase();
+          const val = m[2];
+          if (key === 'status' && /^[2-5]xx$/i.test(val)) out.status_class.push(val[0]);
+          else if (key === 'status') out.status.push(val);
+          else if (key === 'host')   out.host.push(val);
+          else if (key === 'path')   out.path.push(val);
+          else if (key === 'method') out.method.push(val);
+          else if (key === 'device') out.device.push(val);
+          else if (key === 'mime')   out.mime.push(val);
+          else                       out.host.push(tok);
+        } else {
+          out.host.push(tok);
+        }
+      }
+      return out;
+    }
+
+    function buildQueryFromSearch(parsed) {
+      const params = [];
+      if (parsed.host.length)   params.push(`host=${encodeURIComponent(parsed.host[0])}`);
+      if (parsed.path.length)   params.push(`path=${encodeURIComponent(parsed.path[0])}`);
+      if (parsed.method.length) params.push(`method=${encodeURIComponent(parsed.method[0])}`);
+      if (parsed.status.length) params.push(`status=${encodeURIComponent(parsed.status[0])}`);
+      if (parsed.status_class.length) params.push(`status_class=${encodeURIComponent(parsed.status_class[0])}`);
+      for (const d of parsed.device) params.push(`device=${encodeURIComponent(d)}`);
+      const mimes = [];
+      for (const m of parsed.mime) {
+        if (MIME_ALIAS[m.toLowerCase()]) mimes.push(...MIME_ALIAS[m.toLowerCase()]);
+        else mimes.push(m);
+      }
+      for (const m of mimes) params.push(`mime=${encodeURIComponent(m)}`);
+      return params.join('&');
+    }
+    // ===== end search lexer ======================================
 
     // ===== json tree (task 13) ===================================
     /** Walk a parsed JSON value into a flat array of nodes. */
@@ -1761,7 +1818,10 @@
     }
 
     // ---------- search / segment ----------
-    els.search.addEventListener("input", (e) => { state.search = e.target.value; applyFilterAndRender(); });
+    els.search.addEventListener("input", (e) => {
+      state.search = e.target.value;
+      fetchSessions();
+    });
     els.segAll.addEventListener("click", () => { state.segment = "all"; els.segAll.setAttribute("aria-pressed", "true"); els.segErr.setAttribute("aria-pressed", "false"); applyFilterAndRender(); });
     els.segErr.addEventListener("click", () => { state.segment = "err"; els.segAll.setAttribute("aria-pressed", "false"); els.segErr.setAttribute("aria-pressed", "true"); applyFilterAndRender(); });
 
@@ -1811,9 +1871,18 @@
 
     // ---------- polling ----------
     function buildSessionsQuery() {
+      const parts = [];
       const ips = state.devices.filter(d => !state.offChips.has(d.ip)).map(d => d.ip);
-      if (ips.length === 0 || ips.length === state.devices.length) return "";
-      return ips.map(ip => `device=${encodeURIComponent(ip)}`).join("&");
+      if (ips.length && ips.length !== state.devices.length) {
+        for (const ip of ips) parts.push(`device=${encodeURIComponent(ip)}`);
+      }
+      const parsed = parseSearch(state.search);
+      const fromSearch = buildQueryFromSearch(parsed);
+      if (fromSearch) parts.push(fromSearch);
+      if (parsed.hasOr) {
+        if (!parseSearch._warnedOr) { showToast('OR 暂未支持，已退化为 AND'); parseSearch._warnedOr = true; }
+      }
+      return parts.join('&');
     }
     async function fetchSessions() {
       if (state.paused) return;
