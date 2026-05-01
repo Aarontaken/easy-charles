@@ -124,7 +124,6 @@ where
 /// guaranteed safe to download or stream regardless of original mime.
 /// `inline=1` returns the original mime so `<img>` / `<video>` / `<audio>`
 /// can render it directly; both modes set `X-Content-Type-Options: nosniff`.
-#[allow(dead_code)] // wired into the dispatcher in the next commit
 pub(super) fn session_body<S>(
     runtime: &Arc<ProxyRuntime<S>>,
     path: &str,

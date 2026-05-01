@@ -66,6 +66,11 @@ where
         (Method::GET, "/__easy_charles_api/export") => api::export(runtime, &query),
         (Method::GET, "/__easy_charles_api/qr") => api::qr(&query),
         (Method::GET, "/__easy_charles_api/status") => api::status(runtime, local_addr),
+        (Method::GET, _)
+            if path.starts_with("/__easy_charles_api/sessions/") && path.ends_with("/body") =>
+        {
+            Ok(api::session_body(runtime, &path, &query))
+        }
         (Method::GET, _) if path.starts_with("/__easy_charles_api/sessions/") => {
             let id = path.trim_start_matches("/__easy_charles_api/sessions/");
             Ok(api::session_detail(runtime, id))
@@ -96,4 +101,21 @@ pub(crate) fn error_response(error: anyhow::Error) -> Response<ProxyBody> {
         StatusCode::INTERNAL_SERVER_ERROR,
         &format!("internal error: {error:#}"),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn body_path_is_local() {
+        assert!(is_local_path("/__easy_charles_api/sessions/abc/body"));
+        assert!(is_local_path("/__easy_charles_api/sessions/123-456-deadbeef/body"));
+    }
+
+    #[test]
+    fn body_path_is_distinct_from_detail() {
+        assert!(is_local_path("/__easy_charles_api/sessions/abc"));
+        assert!(is_local_path("/__easy_charles_api/sessions/abc/body"));
+    }
 }
