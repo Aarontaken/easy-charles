@@ -473,6 +473,19 @@
     }
     .ec-drawer-body span { display: flex; gap: 12px; flex-wrap: wrap; color: var(--text); }
     /* ====== end task 17 ====== */
+
+    /* ====== mute (task 18) ====== */
+    .table-row.is-muted { opacity: 0.45; text-decoration: line-through; }
+    .ec-mute-row {
+      display: grid; grid-template-columns: 22px 60px 1fr 100px 28px;
+      align-items: center; gap: 8px; padding: 6px 0;
+      border-bottom: 1px solid var(--border-soft);
+    }
+    .ec-mute-row .kind { font-size: 10px; color: var(--muted); text-transform: uppercase; }
+    .ec-mute-row .pattern { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .ec-mute-row .note { height: 24px; padding: 0 6px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); color: var(--text); font: inherit; font-size: 11px; }
+    .ec-toast-undo { background: transparent; border: 0; color: var(--accent); cursor: pointer; font: inherit; padding: 0 4px; }
+    /* ====== end task 18 ====== */
   </style>
 </head>
 <body>
@@ -571,6 +584,17 @@
         </select>
       </label>
     </div>
+  </aside>
+
+  <aside class="ec-drawer" id="mute-drawer">
+    <div class="ec-drawer-head">
+      <strong>屏蔽规则</strong>
+      <label class="muted" style="font-size:11px"><input type="checkbox" id="mute-hide-toggle"> 隐藏被屏蔽</label>
+      <button class="ec-btn" data-act="export" type="button"><svg class="ic"><use href="#ic-download"/></svg> 导出</button>
+      <label class="ec-btn" style="cursor:pointer"><svg class="ic"><use href="#ic-clipboard"/></svg> 导入<input id="mute-import" type="file" accept="application/json" hidden></label>
+      <button class="ec-btn" data-act="close" type="button"><svg class="ic"><use href="#ic-x"/></svg></button>
+    </div>
+    <div class="ec-drawer-body" id="mute-list"></div>
   </aside>
 
   <script>
@@ -701,6 +725,16 @@
       return { ...s, typeFilter: next };
     }, { persist: ['typeFilter'] });
     defineReducer('view/setAdvFilter', (s, a) => ({ ...s, advFilter: a.value }), { persist: ['advFilter'] });
+    defineReducer('mute/add', (s, a) => {
+      const dup = s.muteRules.some(r => r.kind === a.kind && r.pattern === a.pattern);
+      if (dup) return s;
+      const rule = { id: crypto.randomUUID(), kind: a.kind, pattern: a.pattern, enabled: true, note: a.note ?? '', createdAt: Date.now() };
+      return { ...s, muteRules: [rule, ...s.muteRules] };
+    }, { persist: ['muteRules'] });
+    defineReducer('mute/remove', (s, a) => ({ ...s, muteRules: s.muteRules.filter(r => r.id !== a.id) }), { persist: ['muteRules'] });
+    defineReducer('mute/toggle', (s, a) => ({ ...s, muteRules: s.muteRules.map(r => r.id === a.id ? { ...r, enabled: !r.enabled } : r) }), { persist: ['muteRules'] });
+    defineReducer('mute/setNote', (s, a) => ({ ...s, muteRules: s.muteRules.map(r => r.id === a.id ? { ...r, note: a.note } : r) }), { persist: ['muteRules'] });
+    defineReducer('mute/replaceAll', (s, a) => ({ ...s, muteRules: a.rules }), { persist: ['muteRules'] });
     // ===== end generic reducers ==================================
 
     const state = {
@@ -1104,6 +1138,47 @@
       showToast._t = setTimeout(() => els.toast.classList.remove("show"), 2400);
     }
 
+    function isMuted(summary, rules) {
+      for (const r of rules) {
+        if (!r.enabled) continue;
+        if (r.kind === 'host' && summary.host === r.pattern) return true;
+        if (r.kind === 'path' && summary.path === r.pattern) return true;
+        if (r.kind === 'host_path') {
+          const [h, p] = r.pattern.split('\u0001');
+          if (summary.host === h && summary.path === p) return true;
+        }
+      }
+      return false;
+    }
+
+    function addMuteAndToast(rule, msg) {
+      dispatch({ type: 'mute/add', kind: rule.kind, pattern: rule.pattern });
+      state.muteRules = getState().muteRules;
+      applyFilterAndRender();
+      updateMuteCount();
+      showToastWithUndo(msg, () => {
+        const rules = getState().muteRules;
+        const target = rules.find(r => r.kind === rule.kind && r.pattern === rule.pattern);
+        if (target) { dispatch({ type: 'mute/remove', id: target.id }); applyFilterAndRender(); updateMuteCount(); }
+      });
+    }
+
+    function showToastWithUndo(msg, onUndo) {
+      const t = els.toast;
+      t.innerHTML = `${escapeHtml(msg)} <button class="ec-toast-undo">撤销</button>`;
+      t.classList.add('show');
+      clearTimeout(showToast._t);
+      const dismiss = () => t.classList.remove('show');
+      showToast._t = setTimeout(dismiss, 3500);
+      t.querySelector('.ec-toast-undo').onclick = () => { onUndo(); dismiss(); };
+    }
+
+    function updateMuteCount() {
+      const n = (getState().muteRules ?? []).filter(r => r.enabled).length;
+      const span = document.getElementById('mute-count');
+      if (span) span.textContent = n ? `· ${n}` : '';
+    }
+
     // ---------- theme ----------
     function applyTheme(mode) {
       document.documentElement.dataset.theme = mode;
@@ -1363,18 +1438,23 @@
       const onIPs = new Set(state.devices.filter(d => !state.offChips.has(d.ip)).map(d => d.ip));
       const q = state.search.trim().toLowerCase();
       const seg = state.segment;
+      const rules = getState().muteRules ?? [];
+      const hideMuted = getState().hideMuted ?? true;
+      const types = getState().typeFilter ?? new Set();
+      const adv = getState().advFilter ?? {};
+
       const filtered = state.sessions.filter(s => {
         const ip = ipFromAddr(s.client_addr);
-        if (state.devices.length && !onIPs.has(ip)) {
-          // include only if device strip currently has at least one chip on AND this row's device is on
-          if (!onIPs.size) return true; // all chips off shouldn't happen due to防呆 but be safe
-          return false;
-        }
+        if (state.devices.length && onIPs.size && !onIPs.has(ip)) return false;
         if (q) {
           const hay = `${s.method} ${s.host} ${s.path} ${s.status_code ?? ""} ${s.error ?? ""}`.toLowerCase();
-          if (!hay.includes(q)) return false;
+          const hasPrefix = /^[a-z]+:/i.test(state.search.trim());
+          if (!hasPrefix && !hay.includes(q)) return false;
         }
-        const types = state.typeFilter ?? getState().typeFilter ?? new Set();
+        if (seg === "err") {
+          const isErr = !!s.error || (typeof s.status_code === "number" && s.status_code >= 400);
+          if (!isErr) return false;
+        }
         if (types.has('other')) {
           const ct = s.response_content_type ?? '';
           const isKnown = ct.startsWith('image/') || ct.startsWith('video/') || ct.startsWith('audio/')
@@ -1385,26 +1465,23 @@
                         || ct === 'application/javascript' || ct === 'text/javascript';
           if (types.size === 1 && isKnown) return false;
         }
-        const adv = state.advFilter ?? getState().advFilter ?? {};
         if (adv.statusClasses?.length > 1) {
-          const code = s.status_code;
-          const cls = code != null ? String(Math.floor(code / 100)) : null;
+          const cls = s.status_code != null ? String(Math.floor(s.status_code / 100)) : null;
           if (!adv.statusClasses.includes(cls)) return false;
         }
         if (adv.methods?.length > 1) {
           if (!adv.methods.includes(s.method)) return false;
         }
-        if (seg === "err") {
-          const isErr = !!s.error || (typeof s.status_code === "number" && s.status_code >= 400);
-          if (!isErr) return false;
-        }
+        if (hideMuted && isMuted(s, rules)) return false;
         return true;
       });
 
       const totalAll = state.sessions.length;
       const totalErr = state.sessions.filter(s => !!s.error || (typeof s.status_code === "number" && s.status_code >= 400)).length;
+      const mutedCount = state.sessions.filter(s => isMuted(s, rules)).length;
       els.segAll.textContent = `全部 (${totalAll})`;
       els.segErr.textContent = `错误 (${totalErr})`;
+      if (els.pollStatus) els.pollStatus.dataset.muted = mutedCount;
 
       els.tableBody.innerHTML = filtered.map(s => {
         const ip = ipFromAddr(s.client_addr);
@@ -1415,8 +1492,9 @@
         const t = classifyType(s);
         const size = fmtBytes(s.response_body_size);
         const isStarred = state.starred?.has(s.id);
+        const muted = !hideMuted && isMuted(s, rules);
         return `
-          <div class="table-row" data-id="${escapeHtml(s.id)}" data-host="${escapeHtml(s.host)}" data-path="${escapeHtml(s.path)}" data-method="${escapeHtml(s.method)}" data-mime="${escapeHtml(s.response_content_type ?? '')}" data-status="${escapeHtml(String(status))}" data-device="${escapeHtml(ip)}" aria-selected="${s.id === state.selectedId}">
+          <div class="table-row${muted ? ' is-muted' : ''}" data-id="${escapeHtml(s.id)}" data-host="${escapeHtml(s.host)}" data-path="${escapeHtml(s.path)}" data-method="${escapeHtml(s.method)}" data-mime="${escapeHtml(s.response_content_type ?? '')}" data-status="${escapeHtml(String(status))}" data-device="${escapeHtml(ip)}" aria-selected="${s.id === state.selectedId}">
             <div class="col-star">${isStarred ? '<svg class="ic"><use href="#ic-star-fill"/></svg>' : ''}</div>
             <div class="col-time">${escapeHtml(fmtTime(s.started_at))}</div>
             <div class="col-method" data-m="${mb}">${escapeHtml(s.method)}
@@ -1457,11 +1535,7 @@
         const actBtn = e.target.closest('[data-act]');
         const row = e.target.closest('.table-row');
         if (!row) return;
-        if (actBtn) {
-          handleRowAction(actBtn.dataset.act, row);
-          e.stopPropagation();
-          return;
-        }
+        if (actBtn) { handleRowAction(actBtn.dataset.act, row); e.stopPropagation(); return; }
         selectSession(row.dataset.id);
       };
     }
@@ -1482,8 +1556,8 @@
         case 'filter-status': els.search.value = `status:${status}`; state.search = els.search.value; applyFilterAndRender(); break;
         case 'filter-type':   showToast('类型过滤将在本轮稍后接入'); break;
         case 'filter-device': showToast(`设备过滤已切到 ${device}（占位，实际由 chip 控制）`); break;
-        case 'mute-host':     showToast(`屏蔽 ${host}（实现在 task 18）`); break;
-        case 'mute-path':     showToast(`屏蔽 ${path}（实现在 task 18）`); break;
+        case 'mute-host': addMuteAndToast({ kind: 'host', pattern: row.dataset.host }, `屏蔽 host ${row.dataset.host}`); break;
+        case 'mute-path': addMuteAndToast({ kind: 'path', pattern: row.dataset.path }, `屏蔽 path ${row.dataset.path}`); break;
         case 'copy-url':
           if (session) { navigator.clipboard.writeText(`${session.scheme}://${session.host}:${session.port}${session.path}`); showToast('已复制 URL'); }
           break;
@@ -1606,8 +1680,8 @@
         case 'ctx-filter-type':   showToast('类型过滤将在 task 16 接入'); break;
         case 'ctx-filter-device': showToast(`设备过滤已切到 ${ctx.device}（占位）`); break;
         case 'ctx-hide-device':   showToast(`隐藏设备 ${ctx.device}（占位）`); break;
-        case 'ctx-mute-host':     showToast(`屏蔽 host ${ctx.host}（实现在 task 18）`); break;
-        case 'ctx-mute-path':     showToast(`屏蔽 path ${ctx.path}（实现在 task 18）`); break;
+        case 'ctx-mute-host': addMuteAndToast({ kind: 'host', pattern: ctx.host }, `屏蔽 host ${ctx.host}`); break;
+        case 'ctx-mute-path': addMuteAndToast({ kind: 'path', pattern: ctx.path }, `屏蔽 path ${ctx.path}`); break;
         case 'copy-url':
           if (session) { navigator.clipboard.writeText(`${session.scheme}://${session.host}:${session.port}${session.path}`); showToast('已复制 URL'); }
           break;
@@ -1745,7 +1819,7 @@
           navigator.clipboard.writeText(sessionToCurl(session));
           flashCopied(btn, '已复制 cURL'); break;
         case 'mute':
-          showToast(`屏蔽 ${session.host}（实现在 task 18）`); break;
+          addMuteAndToast({ kind: 'host', pattern: session.host }, `屏蔽 ${session.host}`); break;
         case 'star':
           dispatch({ type: 'pref/toggleStar', id: session.id });
           state.starred = getState().starred;
@@ -2127,11 +2201,75 @@
     function numOrNull(v) { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : null; }
     // ===== end adv filter ========================================
 
+    // ===== mute drawer (task 18) =================================
+    const muteDrawer = document.getElementById('mute-drawer');
+    document.getElementById('mute-rules-btn').addEventListener('click', () => {
+      muteDrawer.dataset.open = muteDrawer.dataset.open === 'true' ? 'false' : 'true';
+      if (muteDrawer.dataset.open === 'true') paintMuteList();
+    });
+    muteDrawer.querySelector('[data-act="close"]').addEventListener('click', () => muteDrawer.dataset.open = 'false');
+    muteDrawer.querySelector('[data-act="export"]').addEventListener('click', () => {
+      const blob = new Blob([JSON.stringify(getState().muteRules, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a'); a.href = url; a.download = 'easy-charles-mute-rules.json'; a.click();
+      URL.revokeObjectURL(url);
+    });
+    document.getElementById('mute-import').addEventListener('change', async (e) => {
+      const file = e.target.files?.[0]; if (!file) return;
+      try {
+        const text = await file.text();
+        const rules = JSON.parse(text);
+        if (!Array.isArray(rules)) throw new Error('not an array');
+        dispatch({ type: 'mute/replaceAll', rules });
+        paintMuteList(); applyFilterAndRender(); updateMuteCount();
+        showToast(`已导入 ${rules.length} 条规则`);
+      } catch (err) { showToast(`导入失败: ${err.message}`); }
+      e.target.value = '';
+    });
+    document.getElementById('mute-hide-toggle').addEventListener('change', (e) => {
+      dispatch({ type: 'pref/setHideMuted', value: e.target.checked });
+      applyFilterAndRender();
+    });
+
+    function paintMuteList() {
+      const rules = getState().muteRules ?? [];
+      const hideMuted = getState().hideMuted ?? true;
+      document.getElementById('mute-hide-toggle').checked = hideMuted;
+      const list = document.getElementById('mute-list');
+      if (!rules.length) {
+        list.innerHTML = `<div class="muted" style="text-align:center;padding:40px 0">暂无屏蔽规则。<br>右键任意行 → 屏蔽此 host / path 即可创建。</div>`;
+        return;
+      }
+      list.innerHTML = rules.map(r => `
+        <div class="ec-mute-row" data-id="${r.id}">
+          <input type="checkbox" data-act="toggle" ${r.enabled ? 'checked' : ''}>
+          <span class="kind">${escapeHtml(r.kind)}</span>
+          <code class="pattern" title="${escapeHtml(r.pattern)}">${escapeHtml(r.pattern.length > 40 ? r.pattern.slice(0, 40) + '…' : r.pattern)}</code>
+          <input type="text" class="note" placeholder="备注" value="${escapeHtml(r.note ?? '')}" data-act="note">
+          <button class="ec-btn" data-act="remove" title="删除"><svg class="ic"><use href="#ic-x"/></svg></button>
+        </div>
+      `).join('');
+    }
+    document.getElementById('mute-list').addEventListener('change', (e) => {
+      const row = e.target.closest('.ec-mute-row'); if (!row) return;
+      const id = row.dataset.id;
+      if (e.target.dataset.act === 'toggle') { dispatch({ type: 'mute/toggle', id }); applyFilterAndRender(); updateMuteCount(); }
+      if (e.target.dataset.act === 'note')   { dispatch({ type: 'mute/setNote', id, note: e.target.value }); }
+    });
+    document.getElementById('mute-list').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-act="remove"]'); if (!btn) return;
+      const row = btn.closest('.ec-mute-row');
+      dispatch({ type: 'mute/remove', id: row.dataset.id });
+      paintMuteList(); applyFilterAndRender(); updateMuteCount();
+    });
+    // ===== end mute drawer ========================================
+
     // ---------- init ----------
     initTheme();
     loadOffChips();
     initSplitter();
     paintTypeChips();
+    updateMuteCount();
     fetchStatus().then(fetchDevices).then(fetchSessions);
     setInterval(fetchSessions, 4000);
     setInterval(fetchDevices, 2000);
