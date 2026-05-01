@@ -297,7 +297,7 @@
     .ec-spacer { flex: 1; }
 
     .ec-popover {
-      position: absolute; z-index: 100;
+      position: fixed; z-index: 100;
       min-width: 180px; padding: 4px;
       background: var(--surface); border: 1px solid var(--border);
       border-radius: 8px; box-shadow: var(--ec-shadow-pop);
@@ -424,9 +424,12 @@
     .json-bool, .json-null { color: var(--muted); }
     .json-copy {
       background: transparent; border: 0; color: var(--muted); cursor: pointer;
-      opacity: 0; margin-left: 6px; padding: 0 4px;
+      opacity: 0.35; margin-left: 6px; padding: 0 4px;
+      transition: opacity .12s, color .12s;
     }
-    .json-row:hover .json-copy { opacity: 1; }
+    .json-copy .ic { width: 12px; height: 12px; vertical-align: -2px; }
+    .json-row:hover .json-copy { opacity: 0.85; }
+    .json-copy:hover { opacity: 1; color: var(--accent); }
     .json-img-eye {
       background: transparent; border: 0; color: var(--accent); cursor: pointer;
       margin-left: 4px; padding: 0 4px; vertical-align: -2px;
@@ -1138,7 +1141,7 @@
           ? `<span class="muted">{${n.childrenCount} keys}</span>`
           : `<span class="muted">[${n.childrenCount} items]</span>`;
         const keyPart = n.key != null ? `<span class="json-key">"${escapeHtml(String(n.key))}"</span>: ` : '';
-        return `<div class="json-row ${cls}"><span class="indent">${indent}</span><button class="json-toggle" data-toggle-path="${escapeHtml(n.path)}"><svg class="ic"><use href="#${tri}"/></svg></button>${keyPart}${n.collapsed ? summary : open}<button class="json-copy" data-copy-path="${escapeHtml(n.path)}" title="复制路径">·</button></div>`;
+        return `<div class="json-row ${cls}"><span class="indent">${indent}</span><button class="json-toggle" data-toggle-path="${escapeHtml(n.path)}"><svg class="ic"><use href="#${tri}"/></svg></button>${keyPart}${n.collapsed ? summary : open}<button class="json-copy" data-copy-path="${escapeHtml(n.path)}" title="复制路径"><svg class="ic"><use href="#ic-clipboard"/></svg></button></div>`;
       }
       if (n.type === 'object-end') return `<div class="json-row"><span class="indent">${indent}</span>}</div>`;
       if (n.type === 'array-end')  return `<div class="json-row"><span class="indent">${indent}</span>]</div>`;
@@ -1151,7 +1154,7 @@
       const eyeBtn = imgUrl
         ? `<button class="json-img-eye" data-img-url="${escapeHtml(imgUrl)}" title="预览图片"><svg class="ic"><use href="#ic-eye"/></svg></button>`
         : '';
-      return `<div class="json-row ${cls}"><span class="indent">${indent}</span>${keyPart}${valHtml}${eyeBtn}<button class="json-copy" data-copy-path="${escapeHtml(n.path)}" title="复制值">·</button></div>`;
+      return `<div class="json-row ${cls}"><span class="indent">${indent}</span>${keyPart}${valHtml}${eyeBtn}<button class="json-copy" data-copy-path="${escapeHtml(n.path)}" title="复制值"><svg class="ic"><use href="#ic-clipboard"/></svg></button></div>`;
     }
 
     function mountJsonTreeIfNeeded(session) {
@@ -1179,16 +1182,24 @@
         </div>`;
       const img = IMG_PREVIEW.querySelector('img');
       const frame = IMG_PREVIEW.querySelector('.ec-img-frame');
+      const reflow = () => {
+        if (IMG_PREVIEW.dataset.open !== 'true') return;
+        const r = IMG_PREVIEW.getBoundingClientRect();
+        if (r.right > window.innerWidth)  IMG_PREVIEW.style.left = `${window.innerWidth - r.width - 8}px`;
+        if (r.bottom > window.innerHeight - 8) {
+          IMG_PREVIEW.style.top = `${Math.max(8, anchorRect.top - r.height - 4)}px`;
+        }
+      };
+      img.addEventListener('load', reflow, { once: true });
       img.addEventListener('error', () => {
         frame.innerHTML = '<div class="ec-img-fail">无法直接加载该图片<br>可能需要鉴权 / 仅内网可达 / CORS 限制</div>';
+        reflow();
       }, { once: true });
       IMG_PREVIEW._url = safeUrl;
       IMG_PREVIEW.style.left = `${Math.max(8, anchorRect.left)}px`;
       IMG_PREVIEW.style.top = `${anchorRect.bottom + 4}px`;
       IMG_PREVIEW.dataset.open = 'true';
-      const rect = IMG_PREVIEW.getBoundingClientRect();
-      if (rect.right > window.innerWidth)  IMG_PREVIEW.style.left = `${window.innerWidth - rect.width - 8}px`;
-      if (rect.bottom > window.innerHeight) IMG_PREVIEW.style.top = `${Math.max(8, anchorRect.top - rect.height - 4)}px`;
+      reflow();
     }
 
     function hideImagePreview() {
