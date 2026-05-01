@@ -426,6 +426,14 @@
     }
     .json-row:hover .json-copy { opacity: 1; }
     /* ====== end json tree ====== */
+
+    /* ====== media preview (task 14) ====== */
+    .ec-preview { display: flex; flex-direction: column; gap: var(--ec-sp-3); align-items: center; padding: var(--ec-sp-3) 0; }
+    .ec-preview.img img { max-width: 100%; max-height: 70vh; border: 1px solid var(--border); border-radius: 6px; box-shadow: var(--ec-shadow-pop); background: repeating-conic-gradient(#e5e7eb 0 25%, transparent 0 50%) 0 / 16px 16px; }
+    .ec-preview-meta { font-size: 11px; }
+    .ec-preview-actions { display: flex; gap: var(--ec-sp-2); }
+    .ec-font-sample { padding: 16px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); }
+    /* ====== end task 14 ====== */
   </style>
 </head>
 <body>
@@ -854,6 +862,64 @@
       const preview = state.activeTab === 'reqbody' ? session.request_body_preview : session.response_body_preview;
       if (preview?.text) renderJsonTree(preview.text, host);
     }
+
+    // ===== media preview (task 14) ===============================
+    function renderPreviewTabContent(session) {
+      const ct = session.response_content_type ?? '';
+      const url = `/__easy_charles_api/sessions/${encodeURIComponent(session.id)}/body?dir=resp&inline=1`;
+      const trunc = session.response_body_preview?.truncated;
+      const truncBanner = trunc
+        ? `<div class="ec-json-banner">已截断 ${session.response_body_preview.text?.length ?? '?'} / ${session.response_body_preview.size} 字节，预览可能不完整。<a href="${url.replace('inline=1', 'inline=0')}">下载完整 body</a></div>`
+        : '';
+      const dl = `<a class="ec-btn" href="${url.replace('inline=1', 'inline=0')}" download="${session.id}-resp.bin"><svg class="ic"><use href="#ic-download"/></svg> 下载</a>`;
+      const newWin = `<a class="ec-btn" href="${url}" target="_blank"><svg class="ic"><use href="#ic-external-link"/></svg> 在新窗口打开</a>`;
+
+      if (ct.startsWith('image/')) {
+        return `${truncBanner}
+          <div class="ec-preview img">
+            <img id="ec-preview-img" src="${url}" alt="response">
+            <div class="ec-preview-meta muted">
+              <span id="ec-preview-dim">加载中...</span> · ${escapeHtml(fmtBytes(session.response_body_preview?.size))} · ${escapeHtml(ct)}
+            </div>
+            <div class="ec-preview-actions">${dl}${newWin}</div>
+          </div>
+        `;
+      }
+      if (ct.startsWith('video/')) {
+        return `${truncBanner}<video controls preload="metadata" src="${url}" style="max-width:100%"></video><div class="ec-preview-actions">${dl}${newWin}</div>`;
+      }
+      if (ct.startsWith('audio/')) {
+        return `${truncBanner}<audio controls src="${url}"></audio><div class="ec-preview-actions">${dl}${newWin}</div>`;
+      }
+      if (ct.startsWith('font/') || ct.startsWith('application/font')) {
+        const family = `ec-fp-${session.id}`;
+        const fmt = ct.includes('woff2') ? 'woff2' : ct.includes('woff') ? 'woff' : ct.includes('ttf') ? 'truetype' : 'opentype';
+        return `${truncBanner}
+          <style>@font-face { font-family: '${family}'; src: url('${url}') format('${fmt}'); }</style>
+          <div class="ec-font-sample" style="font-family:'${family}', sans-serif; font-size: 24px; line-height: 1.6;">
+            The quick brown fox jumps over the lazy dog<br>
+            中文示例文本：你好，世界 0123456789
+          </div>
+          <div class="ec-preview-meta muted">${escapeHtml(ct)} · ${escapeHtml(fmtBytes(session.response_body_preview?.size))}</div>
+          <div class="ec-preview-actions">${dl}${newWin}</div>
+        `;
+      }
+      if (ct === 'application/pdf') {
+        return `${truncBanner}<embed src="${url}" type="application/pdf" style="width:100%; height:600px"><div class="ec-preview-actions">${dl}${newWin}</div>`;
+      }
+      return `<div class="muted">该响应类型暂不支持预览（${escapeHtml(ct)}）</div>`;
+    }
+
+    function attachPreviewListeners() {
+      const img = els.detailPane.querySelector('#ec-preview-img');
+      if (img) {
+        img.addEventListener('load', (e) => {
+          const dim = els.detailPane.querySelector('#ec-preview-dim');
+          if (dim) dim.textContent = e.target.naturalWidth + '×' + e.target.naturalHeight;
+        });
+      }
+    }
+    // ===== end media preview =====================================
     // ===== end classifier ========================================
 
     function ipFromAddr(addr) {
@@ -1626,7 +1692,8 @@
           body.innerHTML = renderBodyBlock(session.response_body_preview);
           break;
         case 'preview':
-          body.innerHTML = '<div class="muted">预览将在 task 14 接入</div>';
+          body.innerHTML = renderPreviewTabContent(session);
+          attachPreviewListeners();
           break;
         case 'timing':
           body.innerHTML = `
