@@ -492,6 +492,18 @@
     .ec-clear-group .ec-btn:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; border-right-width: 0; }
     .ec-clear-group .ec-btn:last-child  { border-top-left-radius: 0; border-bottom-left-radius: 0; padding: 0 6px; }
     /* ====== end task 19 ====== */
+
+    /* ====== follow chip (task 20) ====== */
+    .ec-follow-chip {
+      position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%);
+      z-index: 50;
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 6px 12px; border-radius: 999px;
+      background: var(--accent); color: white; font-size: 12px;
+      box-shadow: var(--ec-shadow-pop); cursor: pointer;
+    }
+    .ec-follow-chip[hidden] { display: none; }
+    /* ====== end task 20 ====== */
   </style>
 </head>
 <body>
@@ -560,6 +572,10 @@
   </div>
 
   <div class="toast" id="toast"></div>
+  <div class="ec-follow-chip" id="follow-chip" hidden>
+    <svg class="ic"><use href="#ic-arrow-down"/></svg>
+    <span id="follow-chip-count">0</span> 条新请求 · 点击跳转
+  </div>
   <div class="ec-popover" id="ctx-menu" role="menu"></div>
   <div class="ec-popover" id="row-more-menu" role="menu"></div>
 
@@ -1454,7 +1470,7 @@
       return `${ms}ms`;
     }
 
-    function applyFilterAndRender() {
+    let applyFilterAndRender = function applyFilterAndRender() {
       const onIPs = new Set(state.devices.filter(d => !state.offChips.has(d.ip)).map(d => d.ip));
       const q = state.search.trim().toLowerCase();
       const seg = state.segment;
@@ -2302,6 +2318,55 @@
       els.clearBtn.dispatchEvent(new MouseEvent('click', { altKey: true }));
     });
     // ===== end clear-all ==========================================
+
+    // ===== follow latest (task 20) ===============================
+    let userScrolledAway = false;
+    let pendingNew = 0;
+    const followBtn = document.getElementById('follow-btn');
+    const followChip = document.getElementById('follow-chip');
+    const followChipCount = document.getElementById('follow-chip-count');
+
+    followBtn.dataset.on = String(getState().follow);
+    followBtn.addEventListener('click', () => {
+      const next = !(getState().follow);
+      dispatch({ type: 'pref/setFollow', value: next });
+      followBtn.dataset.on = String(next);
+      if (next) { userScrolledAway = false; pendingNew = 0; followChip.hidden = true; scrollToBottom(); }
+    });
+
+    els.tablePane.addEventListener('scroll', () => {
+      const atBottom = els.tablePane.scrollTop + els.tablePane.clientHeight >= els.tablePane.scrollHeight - 4;
+      if (!atBottom && getState().follow) userScrolledAway = true;
+    });
+
+    followChip.addEventListener('click', () => {
+      pendingNew = 0;
+      followChip.hidden = true;
+      userScrolledAway = false;
+      scrollToBottom();
+    });
+
+    function scrollToBottom() {
+      els.tablePane.scrollTop = els.tablePane.scrollHeight;
+    }
+
+    const _origRender = applyFilterAndRender;
+    applyFilterAndRender = function() {
+      const prevCount = els.tableBody.children.length;
+      _origRender.apply(this, arguments);
+      const nextCount = els.tableBody.children.length;
+      const delta = nextCount - prevCount;
+      if (delta > 0) {
+        if (getState().follow && !userScrolledAway) {
+          requestAnimationFrame(scrollToBottom);
+        } else {
+          pendingNew += delta;
+          followChipCount.textContent = pendingNew;
+          followChip.hidden = false;
+        }
+      }
+    };
+    // ===== end follow ============================================
 
     // ---------- init ----------
     initTheme();
