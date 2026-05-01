@@ -80,7 +80,7 @@
       background: var(--bg);
       font-size: 13px;
     }
-    .app { display: grid; grid-template-rows: 44px 36px 1fr; height: 100vh; }
+    .app { display: grid; grid-template-rows: 44px 36px 30px 1fr; height: 100vh; }
     .topbar {
       display: flex; align-items: center; gap: 10px;
       padding: 0 14px;
@@ -434,6 +434,24 @@
     .ec-preview-actions { display: flex; gap: var(--ec-sp-2); }
     .ec-font-sample { padding: 16px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); }
     /* ====== end task 14 ====== */
+
+    /* ====== type chips (task 16) ====== */
+    .toolbar-row2 {
+      display: flex; align-items: center; gap: 6px;
+      padding: 0 14px;
+      background: var(--surface); border-bottom: 1px solid var(--border);
+      overflow-x: auto;
+    }
+    .type-chip {
+      flex: none; height: 22px; padding: 0 10px;
+      background: var(--surface-2); color: var(--muted);
+      border: 1px solid var(--border); border-radius: 11px;
+      font-size: 11px; cursor: pointer;
+      transition: all var(--ec-dur-fast) var(--ec-ease);
+    }
+    .type-chip:hover { color: var(--text); }
+    .type-chip[data-on="true"] { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
+    /* ====== end task 16 ====== */
   </style>
 </head>
 <body>
@@ -452,11 +470,25 @@
 
     <div class="toolbar">
       <input id="search" type="search" placeholder="搜索：host:api  status:5xx  mime:json  device:192.168.31.55  method:POST">
-      <button class="clear-btn" id="clear-btn" type="button" title="清空所有 session">🗑 清理</button>
+      <button class="clear-btn" id="clear-btn" type="button" title="清空所有 session"><svg class="ic"><use href="#ic-trash"/></svg> 清理</button>
       <div class="seg">
         <button id="seg-all" aria-pressed="true" type="button">全部 (0)</button>
         <button id="seg-err" aria-pressed="false" type="button">错误 (0)</button>
       </div>
+      <button class="ec-btn" id="adv-filter-btn" type="button"><svg class="ic"><use href="#ic-filter"/></svg> 过滤</button>
+      <button class="ec-btn" id="mute-rules-btn" type="button"><svg class="ic"><use href="#ic-ban"/></svg> 屏蔽规则 <span id="mute-count" class="muted"></span></button>
+      <button class="ec-btn" id="follow-btn" type="button" data-on="true"><svg class="ic"><use href="#ic-arrow-down"/></svg> 跟随最新</button>
+    </div>
+    <div class="toolbar-row2" id="type-chips">
+      <button class="type-chip" data-type="" data-on="true">全部</button>
+      <button class="type-chip" data-type="api">API</button>
+      <button class="type-chip" data-type="html">HTML</button>
+      <button class="type-chip" data-type="js">JS</button>
+      <button class="type-chip" data-type="css">CSS</button>
+      <button class="type-chip" data-type="img">图片</button>
+      <button class="type-chip" data-type="font">字体</button>
+      <button class="type-chip" data-type="media">媒体</button>
+      <button class="type-chip" data-type="other">其他</button>
     </div>
 
     <div class="main" id="main">
@@ -608,6 +640,13 @@
       if (next.has(a.id)) next.delete(a.id); else next.add(a.id);
       return { ...s, starred: next };
     }, { persist: ['starred'] });
+    defineReducer('view/toggleType', (s, a) => {
+      const next = new Set(s.typeFilter);
+      if (a.value === '') next.clear();
+      else if (next.has(a.value)) next.delete(a.value);
+      else next.add(a.value);
+      return { ...s, typeFilter: next };
+    }, { persist: ['typeFilter'] });
     // ===== end generic reducers ==================================
 
     const state = {
@@ -1281,6 +1320,17 @@
           const hay = `${s.method} ${s.host} ${s.path} ${s.status_code ?? ""} ${s.error ?? ""}`.toLowerCase();
           if (!hay.includes(q)) return false;
         }
+        const types = state.typeFilter ?? getState().typeFilter ?? new Set();
+        if (types.has('other')) {
+          const ct = s.response_content_type ?? '';
+          const isKnown = ct.startsWith('image/') || ct.startsWith('video/') || ct.startsWith('audio/')
+                        || ct.startsWith('font/') || ct.startsWith('application/font')
+                        || ct === 'application/json' || ct.endsWith('+json')
+                        || ct === 'application/x-www-form-urlencoded'
+                        || ct === 'text/html' || ct === 'text/css'
+                        || ct === 'application/javascript' || ct === 'text/javascript';
+          if (types.size === 1 && isKnown) return false;
+        }
         if (seg === "err") {
           const isErr = !!s.error || (typeof s.status_code === "number" && s.status_code >= 400);
           if (!isErr) return false;
@@ -1871,7 +1921,25 @@
 
     // ---------- polling ----------
     function buildSessionsQuery() {
-      const parts = [];
+      const types = [...(getState().typeFilter ?? new Set())];
+      const TYPE_TO_MIMES = {
+        api:   ['application/json', 'application/x-www-form-urlencoded'],
+        html:  ['text/html'],
+        js:    ['application/javascript', 'text/javascript'],
+        css:   ['text/css'],
+        img:   ['image/'],
+        font:  ['font/', 'application/font-'],
+        media: ['video/', 'audio/'],
+        other: [],
+      };
+      const typeMimeParts = [];
+      let needsClientSideOtherFilter = false;
+      for (const t of types) {
+        if (t === 'other') needsClientSideOtherFilter = true;
+        else for (const m of (TYPE_TO_MIMES[t] || [])) typeMimeParts.push(`mime=${encodeURIComponent(m)}`);
+      }
+      const parts = [...typeMimeParts];
+
       const ips = state.devices.filter(d => !state.offChips.has(d.ip)).map(d => d.ip);
       if (ips.length && ips.length !== state.devices.length) {
         for (const ip of ips) parts.push(`device=${encodeURIComponent(ip)}`);
@@ -1924,10 +1992,31 @@
       } catch {}
     }
 
+    // ===== type chips wiring (task 16) ===========================
+    const chipsRoot = document.getElementById('type-chips');
+    chipsRoot.addEventListener('click', (e) => {
+      const chip = e.target.closest('.type-chip');
+      if (!chip) return;
+      dispatch({ type: 'view/toggleType', value: chip.dataset.type });
+      paintTypeChips();
+      fetchSessions();
+    });
+
+    function paintTypeChips() {
+      const set = getState().typeFilter;
+      for (const chip of chipsRoot.querySelectorAll('.type-chip')) {
+        const isAll = chip.dataset.type === '';
+        const on = isAll ? set.size === 0 : set.has(chip.dataset.type);
+        chip.dataset.on = String(on);
+      }
+    }
+    // ===== end type chips =========================================
+
     // ---------- init ----------
     initTheme();
     loadOffChips();
     initSplitter();
+    paintTypeChips();
     fetchStatus().then(fetchDevices).then(fetchSessions);
     setInterval(fetchSessions, 4000);
     setInterval(fetchDevices, 2000);
