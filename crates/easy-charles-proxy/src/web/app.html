@@ -380,6 +380,14 @@
     .row-hover-actions .ec-btn:hover { background: var(--accent-soft); color: var(--accent); }
     .table-row:hover .row-hover-actions { display: flex; }
     /* ====== end task 10 ====== */
+
+    /* ====== detail header actions (task 12) ====== */
+    .ec-detail-actions {
+      display: flex; align-items: center; gap: var(--ec-sp-2);
+      margin-top: var(--ec-sp-3); flex-wrap: wrap;
+    }
+    .ec-meta-time { font-size: 11px; color: var(--muted); }
+    /* ====== end task 12 ====== */
   </style>
 </head>
 <body>
@@ -1204,11 +1212,13 @@
       const ip = ipFromAddr(session.client_addr);
       const { primary } = deviceLabel(ip);
       const sb = statusBucket(session);
+      const isStarred = state.starred?.has(session.id);
       const statusBadge = session.error
         ? `<span class="badge err">ERR</span>`
         : (session.status_code != null
             ? `<span class="badge ${sb === "2" ? "ok" : sb === "3" ? "info" : sb === "4" ? "warn" : sb === "5" ? "err" : "muted"}">${session.status_code}</span>`
             : `<span class="badge muted">pending</span>`);
+      const respSize = fmtBytes(session.response_body_preview?.size);
 
       els.detailPane.innerHTML = `
         <div class="detail-header">
@@ -1217,14 +1227,36 @@
           <div class="meta">
             ${statusBadge}
             <span>${escapeHtml(fmtDur(session.duration_ms))}</span>
+            <span>·</span><span>${escapeHtml(respSize)}</span>
             <span>·</span><span>${escapeHtml(primary || ip || "-")}</span>
+          </div>
+          <div class="ec-detail-actions">
+            <button class="ec-btn primary" data-detail-act="copy-curl">
+              <svg class="ic"><use href="#ic-terminal"/></svg> 复制 cURL
+            </button>
+            <button class="ec-btn" data-detail-act="copy-url">
+              <svg class="ic"><use href="#ic-link"/></svg> 复制 URL
+            </button>
+            <button class="ec-btn" data-detail-act="mute" title="屏蔽该 host 的全部请求">
+              <svg class="ic"><use href="#ic-ban"/></svg> 屏蔽
+            </button>
+            <button class="ec-btn" data-detail-act="star" data-on="${isStarred}">
+              <svg class="ic"><use href="#${isStarred ? 'ic-star-fill' : 'ic-star'}"/></svg> ${isStarred ? '已收藏' : '收藏'}
+            </button>
+            <span class="ec-spacer"></span>
+            <button class="ec-btn" data-detail-act="more">
+              更多 <svg class="ic"><use href="#ic-chevron-down"/></svg>
+            </button>
+            <span class="ec-meta-time">${escapeHtml(fmtTime(session.started_at))}</span>
           </div>
         </div>
         <div class="tabs" id="tabs">
           <button data-tab="overview" aria-selected="${state.activeTab === 'overview'}" type="button">概览</button>
-          <button data-tab="request" aria-selected="${state.activeTab === 'request'}" type="button">请求</button>
-          <button data-tab="response" aria-selected="${state.activeTab === 'response'}" type="button">响应</button>
-          <button data-tab="timing" aria-selected="${state.activeTab === 'timing'}" type="button">耗时</button>
+          <button data-tab="headers"  aria-selected="${state.activeTab === 'headers'}"  type="button">Headers</button>
+          <button data-tab="reqbody"  aria-selected="${state.activeTab === 'reqbody'}"  type="button">请求 Body</button>
+          <button data-tab="respbody" aria-selected="${state.activeTab === 'respbody'}" type="button">响应 Body</button>
+          ${shouldShowPreviewTab(session) ? `<button data-tab="preview" aria-selected="${state.activeTab === 'preview'}" type="button">预览</button>` : ''}
+          <button data-tab="timing"   aria-selected="${state.activeTab === 'timing'}"   type="button">耗时</button>
         </div>
         <div class="tab-body" id="tab-body"></div>
       `;
@@ -1236,46 +1268,171 @@
           renderTabBody(session);
         });
       }
+      els.detailPane.querySelector('.ec-detail-actions').addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-detail-act]');
+        if (!btn) return;
+        handleDetailAction(btn.dataset.detailAct, session, btn);
+      });
       renderTabBody(session);
+    }
+
+    function shouldShowPreviewTab(session) {
+      const ct = session.response_content_type
+        ?? (session.response_headers || []).find(h => h.name.toLowerCase() === 'content-type')?.value?.split(';')[0]?.trim()?.toLowerCase()
+        ?? '';
+      return ct.startsWith('image/') || ct.startsWith('video/') || ct.startsWith('audio/')
+          || ct.startsWith('font/') || ct.startsWith('application/font') || ct === 'application/pdf';
+    }
+
+    function handleDetailAction(act, session, btn) {
+      switch (act) {
+        case 'copy-url':
+          navigator.clipboard.writeText(`${session.scheme}://${session.host}:${session.port}${session.path}`);
+          flashCopied(btn, '已复制 URL'); break;
+        case 'copy-curl':
+          navigator.clipboard.writeText(sessionToCurl(session));
+          flashCopied(btn, '已复制 cURL'); break;
+        case 'mute':
+          showToast(`屏蔽 ${session.host}（实现在 task 18）`); break;
+        case 'star':
+          dispatch({ type: 'pref/toggleStar', id: session.id });
+          state.starred = getState().starred;
+          renderDetail(session);
+          applyFilterAndRender();
+          showToast(state.starred.has(session.id) ? '已收藏' : '已取消收藏');
+          break;
+        case 'more':
+          showMoreMenu(btn, session); break;
+        default: console.warn('unhandled detail action', act);
+      }
+    }
+
+    function flashCopied(btn, msg) {
+      const original = btn.innerHTML;
+      btn.innerHTML = '<svg class="ic"><use href="#ic-clipboard"/></svg> 已复制 ✓';
+      setTimeout(() => { btn.innerHTML = original; }, 800);
+      showToast(msg);
+    }
+
+    function showMoreMenu(btn, session) {
+      const items = [[
+        { icon: 'ic-clipboard',     label: '复制响应',        act: 'more-copy-resp' },
+        { icon: 'ic-terminal',      label: '复制为 cURL（含 -k）', act: 'more-copy-curl-k' },
+        { icon: 'ic-terminal',      label: '复制为 HTTPie',    act: 'more-copy-httpie' },
+        { icon: 'ic-code',          label: '复制为 fetch (JS)', act: 'more-copy-fetch' },
+        { icon: 'ic-external-link', label: '在新窗口打开',     act: 'more-open-new' },
+      ], [
+        { icon: 'ic-download',      label: '导出为 JSON',      act: 'more-export-json' },
+        { icon: 'ic-download',      label: '导出为 HAR',       act: 'more-export-har' },
+      ]];
+      const rect = btn.getBoundingClientRect();
+      ROW_MORE._session = session;
+      showCtxAt(ROW_MORE, items, rect.left, rect.bottom + 4);
+      ROW_MORE.onclick = (e) => {
+        const it = e.target.closest('[data-act]');
+        if (!it) return;
+        handleMoreAction(it.dataset.act, ROW_MORE._session);
+        hideCtx();
+      };
+    }
+
+    function handleMoreAction(act, s) {
+      const url = `${s.scheme}://${s.host}:${s.port}${s.path}`;
+      switch (act) {
+        case 'more-copy-resp':
+          navigator.clipboard.writeText(s.response_body_preview?.text ?? '');
+          showToast(`已复制响应 (${s.response_body_preview?.text?.length ?? 0} 字符)`); break;
+        case 'more-copy-curl-k':
+          navigator.clipboard.writeText(sessionToCurl(s).replace('curl ', 'curl -k '));
+          showToast('已复制 cURL（含 -k）'); break;
+        case 'more-copy-httpie':
+          navigator.clipboard.writeText(sessionToHttpie(s));
+          showToast('已复制 HTTPie'); break;
+        case 'more-copy-fetch':
+          navigator.clipboard.writeText(sessionToFetch(s));
+          showToast('已复制 fetch (JS)'); break;
+        case 'more-open-new':
+          if (s.method === 'GET') window.open(url, '_blank');
+          else showToast('仅 GET 请求支持新窗口打开'); break;
+        case 'more-export-json':
+          window.open('/__easy_charles_api/export?format=json', '_blank'); break;
+        case 'more-export-har':
+          window.open('/__easy_charles_api/export?format=har', '_blank'); break;
+      }
+    }
+
+    function sessionToHttpie(s) {
+      const url = `${s.scheme}://${s.host}:${s.port}${s.path}`;
+      const parts = ['http', s.method, `'${url}'`];
+      for (const h of (s.request_headers || [])) parts.push(`'${h.name}:${h.value}'`);
+      const body = s.request_body_preview;
+      if (body && !body.is_binary && body.text && body.text !== '(empty)') {
+        parts.push(`<<< '${body.text.replaceAll("'", "'\\''")}'`);
+      }
+      return parts.join(' ');
+    }
+
+    function sessionToFetch(s) {
+      const url = `${s.scheme}://${s.host}:${s.port}${s.path}`;
+      const headers = Object.fromEntries((s.request_headers || []).map(h => [h.name, h.value]));
+      const body = s.request_body_preview;
+      const init = { method: s.method, headers };
+      if (body && !body.is_binary && body.text && body.text !== '(empty)') {
+        init.body = body.text;
+      }
+      return `fetch(${JSON.stringify(url)}, ${JSON.stringify(init, null, 2)})`;
     }
 
     function renderTabBody(session) {
       const body = els.detailPane.querySelector("#tab-body");
-      if (state.activeTab === "overview") {
-        body.innerHTML = `
-          <div class="kv">
-            <div>Session ID</div><div><code>${escapeHtml(session.id)}</code></div>
-            <div>Started At</div><div>${escapeHtml(session.started_at)}</div>
-            <div>Client</div><div>${escapeHtml(session.client_addr)}</div>
-            <div>Duration</div><div>${escapeHtml(fmtDur(session.duration_ms))}</div>
-            <div>Error</div><div>${escapeHtml(session.error ?? "-")}</div>
-          </div>
-          <button class="copy-btn" id="copy-curl" type="button">复制为 cURL</button>
-        `;
-        body.querySelector("#copy-curl").addEventListener("click", () => {
-          const curl = sessionToCurl(session);
-          navigator.clipboard.writeText(curl);
-          showToast("已复制 cURL");
-        });
-      } else if (state.activeTab === "request" || state.activeTab === "response") {
-        const isReq = state.activeTab === "request";
-        const headers = isReq ? session.request_headers : session.response_headers;
-        const preview = isReq ? session.request_body_preview : session.response_body_preview;
-        body.innerHTML = `
-          <div class="block-title" style="font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin-bottom:6px;">Headers</div>
-          <div class="headers-list">${(headers || []).map(h => `<div><span class="name">${escapeHtml(h.name)}</span>: <span class="value">${escapeHtml(h.value)}</span></div>`).join("") || `<div style="color:var(--muted);">(empty)</div>`}</div>
-          <div class="block-title" style="font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin:14px 0 6px;">Body</div>
-          <div class="body-meta">${escapeHtml(bodySummary(preview))}</div>
-          <pre class="code">${escapeHtml(formatBody(preview))}</pre>
-        `;
-      } else {
-        body.innerHTML = `
-          <div class="kv">
-            <div>Duration</div><div>${escapeHtml(fmtDur(session.duration_ms))}</div>
-          </div>
-          <p style="margin-top:14px;font-size:12px;color:var(--muted);">更详细的 DNS / Connect / TLS / TTFB 分解将在 v2 提供。</p>
-        `;
+      switch (state.activeTab) {
+        case 'overview':
+          body.innerHTML = `
+            <div class="kv">
+              <div>Session ID</div><div><code>${escapeHtml(session.id)}</code></div>
+              <div>Started At</div><div>${escapeHtml(session.started_at)}</div>
+              <div>Client</div><div>${escapeHtml(session.client_addr)}</div>
+              <div>Duration</div><div>${escapeHtml(fmtDur(session.duration_ms))}</div>
+              <div>Response Size</div><div>${escapeHtml(fmtBytes(session.response_body_preview?.size))}</div>
+              <div>Content-Type</div><div>${escapeHtml(session.response_content_type ?? '-')}</div>
+              <div>Error</div><div>${escapeHtml(session.error ?? "-")}</div>
+            </div>
+          `;
+          break;
+        case 'headers':
+          body.innerHTML = renderHeadersBlock('请求 Headers', session.request_headers)
+                         + renderHeadersBlock('响应 Headers', session.response_headers);
+          break;
+        case 'reqbody':
+          body.innerHTML = renderBodyBlock(session.request_body_preview);
+          break;
+        case 'respbody':
+          body.innerHTML = renderBodyBlock(session.response_body_preview);
+          break;
+        case 'preview':
+          body.innerHTML = '<div class="muted">预览将在 task 14 接入</div>';
+          break;
+        case 'timing':
+          body.innerHTML = `
+            <div class="kv"><div>Duration</div><div>${escapeHtml(fmtDur(session.duration_ms))}</div></div>
+            <p style="margin-top:14px;font-size:12px;color:var(--muted);">更详细的 DNS / Connect / TLS / TTFB 分解将在 v2 提供。</p>
+          `;
+          break;
       }
+    }
+
+    function renderHeadersBlock(title, headers) {
+      return `
+        <div class="block-title" style="font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin:8px 0 6px;">${escapeHtml(title)}</div>
+        <div class="headers-list">${(headers || []).map(h => `<div><span class="name">${escapeHtml(h.name)}</span>: <span class="value">${escapeHtml(h.value)}</span></div>`).join('') || `<div style="color:var(--muted);">(empty)</div>`}</div>
+      `;
+    }
+
+    function renderBodyBlock(preview) {
+      return `
+        <div class="body-meta">${escapeHtml(bodySummary(preview))}</div>
+        <pre class="code">${escapeHtml(formatBody(preview))}</pre>
+      `;
     }
 
     function bodySummary(body) {
