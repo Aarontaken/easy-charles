@@ -1470,6 +1470,64 @@
       return `${ms}ms`;
     }
 
+    // ===== virtual scroll (task 21) ==============================
+    const ROW_H = 28;
+    const BUFFER = 20;
+    let _vsState = { startIdx: 0, endIdx: 0, totalRows: 0 };
+    let _scrollRaf = 0;
+
+    function paintVirtualRows(rows) {
+      const pane = els.tablePane;
+      const viewportH = pane.clientHeight;
+      const scrollTop = pane.scrollTop;
+      const startIdx = Math.max(0, Math.floor(scrollTop / ROW_H) - BUFFER);
+      const endIdx = Math.min(rows.length, Math.ceil((scrollTop + viewportH) / ROW_H) + BUFFER);
+      _vsState = { startIdx, endIdx, totalRows: rows.length };
+
+      els.tableBody.style.paddingTop = `${startIdx * ROW_H}px`;
+      els.tableBody.style.paddingBottom = `${(rows.length - endIdx) * ROW_H}px`;
+      return rows.slice(startIdx, endIdx);
+    }
+
+    function rowHtml(s) {
+      const ip = ipFromAddr(s.client_addr);
+      const { primary } = deviceLabel(ip);
+      const sb = statusBucket(s);
+      const mb = methodBucket(s.method);
+      const status = s.error ? "ERR" : (s.status_code ?? "—");
+      const t = classifyType(s);
+      const size = fmtBytes(s.response_body_size);
+      const isStarred = state.starred?.has(s.id);
+      const rules = getState().muteRules ?? [];
+      const hideMuted = getState().hideMuted ?? true;
+      const muted = !hideMuted && isMuted(s, rules);
+      return `
+          <div class="table-row${muted ? ' is-muted' : ''}" data-id="${escapeHtml(s.id)}" data-host="${escapeHtml(s.host)}" data-path="${escapeHtml(s.path)}" data-method="${escapeHtml(s.method)}" data-mime="${escapeHtml(s.response_content_type ?? '')}" data-status="${escapeHtml(String(status))}" data-device="${escapeHtml(ip)}" aria-selected="${s.id === state.selectedId}">
+            <div class="col-star">${isStarred ? '<svg class="ic"><use href="#ic-star-fill"/></svg>' : ''}</div>
+            <div class="col-time">${escapeHtml(fmtTime(s.started_at))}</div>
+            <div class="col-method" data-m="${mb}">${escapeHtml(s.method)}<div class="cell-hover for-method"><button data-act="filter-method">只看 ${escapeHtml(s.method)}</button></div></div>
+            <div class="col-type"><span class="type-badge ${t.cls}">${t.code}</span><div class="cell-hover for-type"><button data-act="filter-type">只看此类型</button></div></div>
+            <div class="col-host"><b class="host-text">${escapeHtml(s.host)}</b><!-- --><span class="path-text"> ${escapeHtml(s.path)}</span><div class="cell-hover for-host"><button data-act="filter-host">只看此 host</button><button data-act="mute-host">屏蔽此 host</button></div><div class="cell-hover for-path"><button data-act="filter-path">只看此 path</button><button data-act="mute-path">屏蔽此 path</button></div></div>
+            <div class="col-size">${escapeHtml(size)}</div>
+            <div class="col-device">${escapeHtml(primary || ip)}<div class="cell-hover for-device"><button data-act="filter-device">只看此设备</button></div></div>
+            <div class="col-status" data-c="${sb}">${escapeHtml(String(status))}<div class="cell-hover for-status"><button data-act="filter-status">只看 ${escapeHtml(String(status))}</button></div></div>
+            <div class="col-dur">${escapeHtml(fmtDur(s.duration_ms))}</div>
+            <div class="row-hover-actions">
+              <button class="ec-btn" data-act="copy-url" title="复制 URL"><svg class="ic"><use href="#ic-link"/></svg></button>
+              <button class="ec-btn" data-act="copy-curl" title="复制 cURL"><svg class="ic"><use href="#ic-terminal"/></svg></button>
+              <button class="ec-btn" data-act="row-more" title="更多"><svg class="ic"><use href="#ic-chevron-down"/></svg></button>
+            </div>
+          </div>`;
+    }
+
+    function repaintVirtualOnly() {
+      const filtered = state._lastFiltered;
+      if (!filtered) return;
+      const visibleRows = paintVirtualRows(filtered);
+      els.tableBody.innerHTML = visibleRows.map(rowHtml).join("");
+    }
+    // ===== end virtual scroll =====================================
+
     let applyFilterAndRender = function applyFilterAndRender() {
       const onIPs = new Set(state.devices.filter(d => !state.offChips.has(d.ip)).map(d => d.ip));
       const q = state.search.trim().toLowerCase();
@@ -1519,53 +1577,11 @@
       els.segErr.textContent = `错误 (${totalErr})`;
       if (els.pollStatus) els.pollStatus.dataset.muted = mutedCount;
 
-      els.tableBody.innerHTML = filtered.map(s => {
-        const ip = ipFromAddr(s.client_addr);
-        const { primary } = deviceLabel(ip);
-        const sb = statusBucket(s);
-        const mb = methodBucket(s.method);
-        const status = s.error ? "ERR" : (s.status_code ?? "—");
-        const t = classifyType(s);
-        const size = fmtBytes(s.response_body_size);
-        const isStarred = state.starred?.has(s.id);
-        const muted = !hideMuted && isMuted(s, rules);
-        return `
-          <div class="table-row${muted ? ' is-muted' : ''}" data-id="${escapeHtml(s.id)}" data-host="${escapeHtml(s.host)}" data-path="${escapeHtml(s.path)}" data-method="${escapeHtml(s.method)}" data-mime="${escapeHtml(s.response_content_type ?? '')}" data-status="${escapeHtml(String(status))}" data-device="${escapeHtml(ip)}" aria-selected="${s.id === state.selectedId}">
-            <div class="col-star">${isStarred ? '<svg class="ic"><use href="#ic-star-fill"/></svg>' : ''}</div>
-            <div class="col-time">${escapeHtml(fmtTime(s.started_at))}</div>
-            <div class="col-method" data-m="${mb}">${escapeHtml(s.method)}
-              <div class="cell-hover for-method"><button data-act="filter-method">只看 ${escapeHtml(s.method)}</button></div>
-            </div>
-            <div class="col-type"><span class="type-badge ${t.cls}">${t.code}</span>
-              <div class="cell-hover for-type"><button data-act="filter-type">只看此类型</button></div>
-            </div>
-            <div class="col-host">
-              <b class="host-text">${escapeHtml(s.host)}</b><!--
-           --><span class="path-text"> ${escapeHtml(s.path)}</span>
-              <div class="cell-hover for-host">
-                <button data-act="filter-host">只看此 host</button>
-                <button data-act="mute-host">屏蔽此 host</button>
-              </div>
-              <div class="cell-hover for-path">
-                <button data-act="filter-path">只看此 path</button>
-                <button data-act="mute-path">屏蔽此 path</button>
-              </div>
-            </div>
-            <div class="col-size">${escapeHtml(size)}</div>
-            <div class="col-device">${escapeHtml(primary || ip)}
-              <div class="cell-hover for-device"><button data-act="filter-device">只看此设备</button></div>
-            </div>
-            <div class="col-status" data-c="${sb}">${escapeHtml(String(status))}
-              <div class="cell-hover for-status"><button data-act="filter-status">只看 ${escapeHtml(String(status))}</button></div>
-            </div>
-            <div class="col-dur">${escapeHtml(fmtDur(s.duration_ms))}</div>
-            <div class="row-hover-actions">
-              <button class="ec-btn" data-act="copy-url" title="复制 URL"><svg class="ic"><use href="#ic-link"/></svg></button>
-              <button class="ec-btn" data-act="copy-curl" title="复制 cURL"><svg class="ic"><use href="#ic-terminal"/></svg></button>
-              <button class="ec-btn" data-act="row-more" title="更多"><svg class="ic"><use href="#ic-chevron-down"/></svg></button>
-            </div>
-          </div>`;
-      }).join("");
+      state._lastFiltered = filtered;
+      const visibleRows = filtered.length > 200
+        ? paintVirtualRows(filtered)
+        : (els.tableBody.style.paddingTop = '', els.tableBody.style.paddingBottom = '', filtered);
+      els.tableBody.innerHTML = visibleRows.map(rowHtml).join("");
 
       els.tableBody.onclick = (e) => {
         const actBtn = e.target.closest('[data-act]');
@@ -2337,6 +2353,13 @@
     els.tablePane.addEventListener('scroll', () => {
       const atBottom = els.tablePane.scrollTop + els.tablePane.clientHeight >= els.tablePane.scrollHeight - 4;
       if (!atBottom && getState().follow) userScrolledAway = true;
+      if (state._lastFiltered?.length > 200) {
+        if (_scrollRaf) return;
+        _scrollRaf = requestAnimationFrame(() => {
+          _scrollRaf = 0;
+          repaintVirtualOnly();
+        });
+      }
     });
 
     followChip.addEventListener('click', () => {
