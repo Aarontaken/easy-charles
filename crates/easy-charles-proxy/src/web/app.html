@@ -388,6 +388,44 @@
     }
     .ec-meta-time { font-size: 11px; color: var(--muted); }
     /* ====== end task 12 ====== */
+
+    /* ====== json tree (task 13) ====== */
+    .ec-json-toolbar {
+      display: flex; align-items: center; gap: var(--ec-sp-2);
+      padding: var(--ec-sp-2) 0; flex-wrap: wrap;
+    }
+    .ec-json-toolbar .ec-json-search {
+      flex: 1; min-width: 120px; height: 26px; padding: 0 8px;
+      border: 1px solid var(--border); border-radius: 6px;
+      background: var(--surface); color: var(--text); font: inherit; font-size: 12px;
+    }
+    .ec-json-banner {
+      padding: 6px 10px; margin-bottom: 8px;
+      background: var(--accent-soft); color: var(--accent);
+      border-left: 3px solid var(--accent); border-radius: 4px; font-size: 11px;
+    }
+    .ec-json-tree {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px; line-height: 1.7;
+      background: var(--code-bg); color: var(--code-fg);
+      border: 1px solid var(--border); border-radius: 8px;
+      padding: 8px 10px; overflow-x: auto;
+    }
+    .json-row { display: flex; align-items: baseline; }
+    .json-row.match { background: rgba(255,235,59,0.15); border-radius: 3px; }
+    .json-row .indent { white-space: pre; }
+    .json-toggle { background: transparent; border: 0; color: var(--muted); cursor: pointer; padding: 0 4px; }
+    .json-toggle .ic { width: 10px; height: 10px; }
+    .json-key    { color: var(--accent); }
+    .json-string { color: var(--ok); }
+    .json-number { color: #a855f7; }
+    .json-bool, .json-null { color: var(--muted); }
+    .json-copy {
+      background: transparent; border: 0; color: var(--muted); cursor: pointer;
+      opacity: 0; margin-left: 6px; padding: 0 4px;
+    }
+    .json-row:hover .json-copy { opacity: 1; }
+    /* ====== end json tree ====== */
   </style>
 </head>
 <body>
@@ -637,6 +675,184 @@
       if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
       if (bytes < 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
       return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`;
+    }
+
+    // ===== json tree (task 13) ===================================
+    /** Walk a parsed JSON value into a flat array of nodes. */
+    function buildJsonNodes(value, opts = { defaultExpandDepth: 2 }) {
+      const nodes = [];
+      function walk(node, key, depth, parentPath) {
+        const path = computeJsonPath(parentPath, key);
+        if (Array.isArray(node)) {
+          const n = { type: 'array', key, depth, path, childrenCount: node.length, collapsed: depth >= opts.defaultExpandDepth };
+          nodes.push(n);
+          for (let i = 0; i < node.length; i++) walk(node[i], i, depth + 1, path);
+          nodes.push({ type: 'array-end', depth, path });
+        } else if (node !== null && typeof node === 'object') {
+          const keys = Object.keys(node);
+          const n = { type: 'object', key, depth, path, childrenCount: keys.length, collapsed: depth >= opts.defaultExpandDepth };
+          nodes.push(n);
+          for (const k of keys) walk(node[k], k, depth + 1, path);
+          nodes.push({ type: 'object-end', depth, path });
+        } else {
+          const t = node === null ? 'null'
+                  : typeof node === 'boolean' ? 'bool'
+                  : typeof node === 'number' ? 'number'
+                  : 'string';
+          nodes.push({ type: t, key, depth, path, value: node });
+        }
+      }
+      walk(value, null, 0, '');
+      return nodes;
+    }
+
+    function computeJsonPath(parent, key) {
+      if (key == null) return '';
+      if (typeof key === 'number') return `${parent}[${key}]`;
+      if (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(key)) return `${parent}.${key}`;
+      return `${parent}[${JSON.stringify(key)}]`;
+    }
+
+    /** Compute which nodes are visible given current `collapsed` flags. */
+    function visibleJsonNodes(nodes) {
+      const out = [];
+      let collapsedDepth = -1;
+      for (const n of nodes) {
+        if (collapsedDepth >= 0) {
+          if ((n.type === 'object-end' || n.type === 'array-end') && n.depth === collapsedDepth) {
+            collapsedDepth = -1;
+          }
+          continue;
+        }
+        out.push(n);
+        if ((n.type === 'object' || n.type === 'array') && n.collapsed) {
+          collapsedDepth = n.depth;
+        }
+      }
+      return out;
+    }
+    // ===== end json tree =========================================
+
+    function renderJsonTree(rawText, container) {
+      let parsed;
+      try { parsed = JSON.parse(rawText); } catch (e) {
+        container.innerHTML = `<pre class="code">${escapeHtml(rawText)}</pre><div class="muted">非 JSON：解析失败（${escapeHtml(e.message)}）</div>`;
+        return;
+      }
+      const nodes = buildJsonNodes(parsed, { defaultExpandDepth: 2 });
+      const tree = { nodes, mode: 'tree', search: '' };
+      container.dataset.jsonTreeMode = 'tree';
+      container.innerHTML = `
+        <div class="ec-json-toolbar">
+          <div class="seg">
+            <button data-jact="view-tree" aria-pressed="true">树形</button>
+            <button data-jact="view-raw" aria-pressed="false">原始</button>
+          </div>
+          <button class="ec-btn" data-jact="expand"><svg class="ic"><use href="#ic-expand"/></svg> 全展开</button>
+          <button class="ec-btn" data-jact="collapse"><svg class="ic"><use href="#ic-collapse"/></svg> 全收起</button>
+          <button class="ec-btn" data-jact="copy-all"><svg class="ic"><use href="#ic-clipboard"/></svg> 复制全部 JSON</button>
+          <input class="ec-json-search" placeholder="在体内搜索...">
+          <span class="ec-json-search-count muted" hidden>0 / 0</span>
+        </div>
+        ${nodes.length > 200 ? `<div class="ec-json-banner muted">数据量较大（${nodes.filter(n => n.type !== 'object-end' && n.type !== 'array-end').length} 节点），已默认折叠超出 2 层。点击"全展开"查看全部。</div>` : ''}
+        <div class="ec-json-tree" id="ec-json-tree"></div>
+        <pre class="code" id="ec-json-raw" style="display:none">${escapeHtml(JSON.stringify(parsed, null, 2))}</pre>
+      `;
+      const treeEl = container.querySelector('#ec-json-tree');
+      const rawEl = container.querySelector('#ec-json-raw');
+      const search = container.querySelector('.ec-json-search');
+      const countEl = container.querySelector('.ec-json-search-count');
+
+      function paint() {
+        const visible = visibleJsonNodes(tree.nodes);
+        const matches = tree.search
+          ? visible.filter(n => nodeMatches(n, tree.search))
+          : [];
+        const matchPaths = new Set(matches.map(m => m.path));
+        treeEl.innerHTML = visible.map(n => renderJsonNodeRow(n, matchPaths.has(n.path))).join('');
+        if (tree.search) { countEl.hidden = false; countEl.textContent = `${matches.length} 命中`; }
+        else { countEl.hidden = true; }
+      }
+      paint();
+
+      container.querySelector('.ec-json-toolbar').addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-jact]');
+        if (!btn) return;
+        const j = btn.dataset.jact;
+        if (j === 'expand')   { tree.nodes.forEach(n => { if (n.type === 'object' || n.type === 'array') n.collapsed = false; }); paint(); }
+        if (j === 'collapse') { tree.nodes.forEach(n => { if ((n.type === 'object' || n.type === 'array') && n.depth > 0) n.collapsed = true; }); paint(); }
+        if (j === 'copy-all') { navigator.clipboard.writeText(JSON.stringify(parsed, null, 2)); showToast('已复制完整 JSON'); }
+        if (j === 'view-tree') { treeEl.style.display=''; rawEl.style.display='none'; container.querySelector('[data-jact="view-tree"]').setAttribute('aria-pressed','true'); container.querySelector('[data-jact="view-raw"]').setAttribute('aria-pressed','false'); }
+        if (j === 'view-raw')  { treeEl.style.display='none'; rawEl.style.display=''; container.querySelector('[data-jact="view-tree"]').setAttribute('aria-pressed','false'); container.querySelector('[data-jact="view-raw"]').setAttribute('aria-pressed','true'); }
+      });
+
+      search.addEventListener('input', (e) => {
+        tree.search = e.target.value.trim().toLowerCase();
+        if (tree.search) {
+          for (const n of tree.nodes) if (nodeMatches(n, tree.search)) {
+            for (const a of tree.nodes) if ((a.type === 'object' || a.type === 'array') && n.path.startsWith(a.path) && n.path !== a.path) a.collapsed = false;
+          }
+        }
+        paint();
+      });
+
+      treeEl.addEventListener('click', (e) => {
+        const toggle = e.target.closest('[data-toggle-path]');
+        if (toggle) {
+          const p = toggle.dataset.togglePath;
+          for (const n of tree.nodes) if ((n.type === 'object' || n.type === 'array') && n.path === p) n.collapsed = !n.collapsed;
+          paint();
+          return;
+        }
+        const copy = e.target.closest('[data-copy-path]');
+        if (copy) {
+          const p = copy.dataset.copyPath;
+          const node = tree.nodes.find(n => n.path === p);
+          if (node) {
+            const text = node.type === 'string' ? node.value
+                       : node.type === 'object' || node.type === 'array' ? '(complex)'
+                       : String(node.value);
+            navigator.clipboard.writeText(text);
+            showToast(`已复制 ${p || '(根)'}`);
+          }
+        }
+      });
+    }
+
+    function nodeMatches(n, q) {
+      if (n.type === 'object-end' || n.type === 'array-end') return false;
+      if (String(n.key ?? '').toLowerCase().includes(q)) return true;
+      if (n.value !== undefined && String(n.value).toLowerCase().includes(q)) return true;
+      return false;
+    }
+
+    function renderJsonNodeRow(n, matched) {
+      const indent = '  '.repeat(n.depth);
+      const cls = matched ? 'match' : '';
+      if (n.type === 'object' || n.type === 'array') {
+        const tri = n.collapsed ? 'ic-chevron-right' : 'ic-chevron-down';
+        const open = n.type === 'object' ? '{' : '[';
+        const summary = n.type === 'object'
+          ? `<span class="muted">{${n.childrenCount} keys}</span>`
+          : `<span class="muted">[${n.childrenCount} items]</span>`;
+        const keyPart = n.key != null ? `<span class="json-key">"${escapeHtml(String(n.key))}"</span>: ` : '';
+        return `<div class="json-row ${cls}"><span class="indent">${indent}</span><button class="json-toggle" data-toggle-path="${escapeHtml(n.path)}"><svg class="ic"><use href="#${tri}"/></svg></button>${keyPart}${n.collapsed ? summary : open}<button class="json-copy" data-copy-path="${escapeHtml(n.path)}" title="复制路径">·</button></div>`;
+      }
+      if (n.type === 'object-end') return `<div class="json-row"><span class="indent">${indent}</span>}</div>`;
+      if (n.type === 'array-end')  return `<div class="json-row"><span class="indent">${indent}</span>]</div>`;
+      const valHtml = n.type === 'string' ? `<span class="json-string">"${escapeHtml(n.value)}"</span>`
+                    : n.type === 'number' ? `<span class="json-number">${escapeHtml(String(n.value))}</span>`
+                    : n.type === 'bool'   ? `<span class="json-bool">${escapeHtml(String(n.value))}</span>`
+                    :                       `<span class="json-null">null</span>`;
+      const keyPart = n.key != null ? `<span class="json-key">"${escapeHtml(String(n.key))}"</span>: ` : '';
+      return `<div class="json-row ${cls}"><span class="indent">${indent}</span>${keyPart}${valHtml}<button class="json-copy" data-copy-path="${escapeHtml(n.path)}" title="复制值">·</button></div>`;
+    }
+
+    function mountJsonTreeIfNeeded(session) {
+      const host = els.detailPane.querySelector('#ec-json-host');
+      if (!host) return;
+      const preview = state.activeTab === 'reqbody' ? session.request_body_preview : session.response_body_preview;
+      if (preview?.text) renderJsonTree(preview.text, host);
     }
     // ===== end classifier ========================================
 
@@ -1419,6 +1635,7 @@
           `;
           break;
       }
+      mountJsonTreeIfNeeded(session);
     }
 
     function renderHeadersBlock(title, headers) {
@@ -1429,6 +1646,16 @@
     }
 
     function renderBodyBlock(preview) {
+      if (!preview || !preview.text) {
+        return `<div class="body-meta">${escapeHtml(bodySummary(preview))}</div><pre class="code">(empty)</pre>`;
+      }
+      const isJsonish = !preview.is_binary && /^[\s]*[\{\[]/.test(preview.text);
+      if (isJsonish) {
+        return `
+          <div class="body-meta">${escapeHtml(bodySummary(preview))}</div>
+          <div class="ec-json-host" id="ec-json-host"></div>
+        `;
+      }
       return `
         <div class="body-meta">${escapeHtml(bodySummary(preview))}</div>
         <pre class="code">${escapeHtml(formatBody(preview))}</pre>
