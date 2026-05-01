@@ -120,7 +120,9 @@ impl ClientRegistry {
             request_count: 0,
             cert_downloaded: false,
         });
-        let was_new = entry.request_count == 0 && !entry.cert_downloaded && entry.last_seen_unix == entry.first_seen_unix;
+        let was_new = entry.request_count == 0
+            && !entry.cert_downloaded
+            && entry.last_seen_unix == entry.first_seen_unix;
         entry.last_seen_unix = now;
         update(entry);
         let is_new = was_new && entry.first_seen_unix == now;

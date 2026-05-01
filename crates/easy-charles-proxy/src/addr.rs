@@ -182,7 +182,10 @@ mod tests {
     #[test]
     fn explicit_bind_address_is_kept_first() {
         let addresses = suggested_access_addresses("10.20.30.40:8888");
-        assert_eq!(addresses.first().map(String::as_str), Some("10.20.30.40:8888"));
+        assert_eq!(
+            addresses.first().map(String::as_str),
+            Some("10.20.30.40:8888")
+        );
     }
 
     #[test]

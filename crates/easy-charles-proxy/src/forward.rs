@@ -17,8 +17,8 @@ use uuid::Uuid;
 use crate::runtime::ProxyRuntime;
 use crate::time::rfc3339_now;
 use crate::util::{
-    build_upstream_uri, headers_to_vec, host_and_port, host_header, parse_host_port,
-    preview_body, upstream_path,
+    build_upstream_uri, headers_to_vec, host_and_port, host_header, parse_host_port, preview_body,
+    upstream_path,
 };
 use crate::web;
 use crate::ProxyBody;
@@ -75,10 +75,7 @@ where
 
     if let Some(outcome) = runtime.record_request_from(client_addr.ip()) {
         if outcome.is_new {
-            eprintln!(
-                "client connected: {} (first request)",
-                outcome.record.ip
-            );
+            eprintln!("client connected: {} (first request)", outcome.record.ip);
         }
     }
 

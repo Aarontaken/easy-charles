@@ -27,7 +27,10 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
         let html = std::str::from_utf8(&bytes).unwrap();
-        assert!(html.contains("http://127.0.0.1:8888/app"), "APP_BASE not substituted");
+        assert!(
+            html.contains("http://127.0.0.1:8888/app"),
+            "APP_BASE not substituted"
+        );
         assert!(html.contains("ic-search"), "icons.svg not inlined");
         assert!(!html.contains("{{ICONS_SVG}}"), "placeholder still present");
         assert!(!html.contains("{{APP_BASE}}"), "placeholder still present");

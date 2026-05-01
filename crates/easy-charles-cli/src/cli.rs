@@ -69,7 +69,10 @@ pub enum Command {
     Check {
         #[arg(long, default_value = "127.0.0.1:8888")]
         server: String,
-        #[arg(long, help = "Emit the raw JSON body from /check instead of a short ok message")]
+        #[arg(
+            long,
+            help = "Emit the raw JSON body from /check instead of a short ok message"
+        )]
         json: bool,
     },
 }

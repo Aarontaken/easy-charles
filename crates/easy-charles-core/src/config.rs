@@ -116,9 +116,9 @@ impl UpstreamProxyConfig {
             .trim_start_matches("http://")
             .trim_start_matches("https://")
             .trim_end_matches('/');
-        let (host, port) = stripped
-            .rsplit_once(':')
-            .ok_or_else(|| format!("upstream proxy '{input}' must include a port, e.g. 127.0.0.1:7897"))?;
+        let (host, port) = stripped.rsplit_once(':').ok_or_else(|| {
+            format!("upstream proxy '{input}' must include a port, e.g. 127.0.0.1:7897")
+        })?;
         if host.is_empty() {
             return Err(format!("upstream proxy '{input}' has empty host"));
         }

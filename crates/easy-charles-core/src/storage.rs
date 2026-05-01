@@ -157,9 +157,27 @@ mod tests {
     #[test]
     fn list_filtered_applies_host_method_status() {
         let store = MemorySessionStore::new(10);
-        store.insert(session_with("1", "GET", "api.example.com", "/users", Some(200)));
-        store.insert(session_with("2", "POST", "api.example.com", "/login", Some(401)));
-        store.insert(session_with("3", "GET", "cdn.example.com", "/file.png", Some(200)));
+        store.insert(session_with(
+            "1",
+            "GET",
+            "api.example.com",
+            "/users",
+            Some(200),
+        ));
+        store.insert(session_with(
+            "2",
+            "POST",
+            "api.example.com",
+            "/login",
+            Some(401),
+        ));
+        store.insert(session_with(
+            "3",
+            "GET",
+            "cdn.example.com",
+            "/file.png",
+            Some(200),
+        ));
 
         let by_host = store.list_filtered(&SessionFilter {
             host: Some("api".to_string()),
@@ -299,9 +317,27 @@ mod tests {
     #[test]
     fn list_filtered_applies_mime_prefixes() {
         let store = MemorySessionStore::new(10);
-        store.insert(session_with_mime_dur_size("1", Some("application/json"), Some(10), 100, "2026-04-30T10:00:00Z"));
-        store.insert(session_with_mime_dur_size("2", Some("image/png"),       Some(20), 200, "2026-04-30T10:00:01Z"));
-        store.insert(session_with_mime_dur_size("3", Some("text/html"),       Some(30), 300, "2026-04-30T10:00:02Z"));
+        store.insert(session_with_mime_dur_size(
+            "1",
+            Some("application/json"),
+            Some(10),
+            100,
+            "2026-04-30T10:00:00Z",
+        ));
+        store.insert(session_with_mime_dur_size(
+            "2",
+            Some("image/png"),
+            Some(20),
+            200,
+            "2026-04-30T10:00:01Z",
+        ));
+        store.insert(session_with_mime_dur_size(
+            "3",
+            Some("text/html"),
+            Some(30),
+            300,
+            "2026-04-30T10:00:02Z",
+        ));
 
         let json_only = store.list_filtered(&SessionFilter {
             mime_prefixes: vec!["application/json".to_string()],
@@ -321,9 +357,27 @@ mod tests {
     #[test]
     fn list_filtered_applies_min_duration_and_size() {
         let store = MemorySessionStore::new(10);
-        store.insert(session_with_mime_dur_size("1", None, Some(50),  100,    "2026-04-30T10:00:00Z"));
-        store.insert(session_with_mime_dur_size("2", None, Some(500), 1000,   "2026-04-30T10:00:01Z"));
-        store.insert(session_with_mime_dur_size("3", None, Some(900), 100000, "2026-04-30T10:00:02Z"));
+        store.insert(session_with_mime_dur_size(
+            "1",
+            None,
+            Some(50),
+            100,
+            "2026-04-30T10:00:00Z",
+        ));
+        store.insert(session_with_mime_dur_size(
+            "2",
+            None,
+            Some(500),
+            1000,
+            "2026-04-30T10:00:01Z",
+        ));
+        store.insert(session_with_mime_dur_size(
+            "3",
+            None,
+            Some(900),
+            100000,
+            "2026-04-30T10:00:02Z",
+        ));
 
         let slow = store.list_filtered(&SessionFilter {
             min_duration_ms: Some(500),
@@ -343,9 +397,27 @@ mod tests {
     #[test]
     fn list_filtered_applies_since_until_lex_compare() {
         let store = MemorySessionStore::new(10);
-        store.insert(session_with_mime_dur_size("1", None, Some(10), 0, "2026-04-30T10:00:00Z"));
-        store.insert(session_with_mime_dur_size("2", None, Some(10), 0, "2026-04-30T10:05:00Z"));
-        store.insert(session_with_mime_dur_size("3", None, Some(10), 0, "2026-04-30T10:10:00Z"));
+        store.insert(session_with_mime_dur_size(
+            "1",
+            None,
+            Some(10),
+            0,
+            "2026-04-30T10:00:00Z",
+        ));
+        store.insert(session_with_mime_dur_size(
+            "2",
+            None,
+            Some(10),
+            0,
+            "2026-04-30T10:05:00Z",
+        ));
+        store.insert(session_with_mime_dur_size(
+            "3",
+            None,
+            Some(10),
+            0,
+            "2026-04-30T10:10:00Z",
+        ));
 
         let mid = store.list_filtered(&SessionFilter {
             since: Some("2026-04-30T10:03:00Z".to_string()),

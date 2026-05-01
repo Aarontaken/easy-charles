@@ -91,10 +91,7 @@ impl CertAuthority {
             .expect("acceptor cache poisoned");
         // Another caller might have raced us; reuse their entry rather than
         // overwriting it so previously handed-out acceptors stay valid.
-        Ok(cache
-            .entry(host.to_string())
-            .or_insert(acceptor)
-            .clone())
+        Ok(cache.entry(host.to_string()).or_insert(acceptor).clone())
     }
 
     fn build_acceptor_uncached(&self, host: &str) -> Result<TlsAcceptor> {

@@ -92,8 +92,8 @@ async fn start_command(
     // automatically. The local web UI bypass still applies, so the operator
     // never locks themselves out, and Mac-side noise stops drowning the
     // session list.
-    let auto_lan = client_allowlist.is_empty()
-        && !easy_charles_core::config::is_listen_loopback_only(&listen);
+    let auto_lan =
+        client_allowlist.is_empty() && !easy_charles_core::config::is_listen_loopback_only(&listen);
     let client_allowlist = if auto_lan {
         vec![ClientMatcher::Lan]
     } else {
@@ -173,15 +173,10 @@ async fn start_command(
     runtime
         .run_with_ready(move |_local_addr| {
             if let Some(path) = ready_file.as_ref() {
-                if let Err(e) = write_ready_file(
-                    path,
-                    primary_for_ready.as_deref(),
-                    &listen_for_ready,
-                ) {
-                    eprintln!(
-                        "error: failed to write ready file {}: {e}",
-                        path.display()
-                    );
+                if let Err(e) =
+                    write_ready_file(path, primary_for_ready.as_deref(), &listen_for_ready)
+                {
+                    eprintln!("error: failed to write ready file {}: {e}", path.display());
                     std::process::exit(exit::ExitCode::DaemonError.into_raw() as i32);
                 }
             }
@@ -308,8 +303,8 @@ async fn sessions_command(command: SessionsCommand) -> Result<(), exit::CliError
         }
         SessionsCommand::Clear { server, json } => {
             let raw = client::delete_text(&server, "/__easy_charles_api/sessions").await?;
-            let value: serde_json::Value = serde_json::from_str(&raw)
-                .map_err(|e| client::ClientError::Other(e.into()))?;
+            let value: serde_json::Value =
+                serde_json::from_str(&raw).map_err(|e| client::ClientError::Other(e.into()))?;
             if json {
                 let pretty = serde_json::to_string_pretty(&value)
                     .map_err(|e| client::ClientError::Other(e.into()))?;
@@ -331,8 +326,7 @@ async fn sessions_command(command: SessionsCommand) -> Result<(), exit::CliError
             )
             .await?;
             if let Some(parent) = out.parent() {
-                fs::create_dir_all(parent)
-                    .map_err(|e| client::ClientError::Other(e.into()))?;
+                fs::create_dir_all(parent).map_err(|e| client::ClientError::Other(e.into()))?;
             }
             fs::write(&out, body).map_err(|e| client::ClientError::Other(e.into()))?;
             println!("exported sessions to {}", out.display());
@@ -353,9 +347,13 @@ async fn check_command(server: String, json: bool) -> Result<(), exit::CliError>
 
 async fn status_command(server: String, json: bool) -> Result<(), exit::CliError> {
     let body = client::fetch_text(&server, "/__easy_charles_api/status").await?;
-    let value: serde_json::Value = serde_json::from_str(&body)
-        .map_err(|e| client::ClientError::Other(e.into()))?;
-    let mode = if json { output::OutputMode::Json } else { output::OutputMode::Human };
+    let value: serde_json::Value =
+        serde_json::from_str(&body).map_err(|e| client::ClientError::Other(e.into()))?;
+    let mode = if json {
+        output::OutputMode::Json
+    } else {
+        output::OutputMode::Human
+    };
     println!("{}", output::render_status(&value, mode)?);
     Ok(())
 }
@@ -364,8 +362,8 @@ async fn devices_command(command: cli::DevicesCommand) -> Result<(), exit::CliEr
     match command {
         cli::DevicesCommand::List { server, json } => {
             let body = client::fetch_text(&server, "/__easy_charles_api/devices").await?;
-            let value: serde_json::Value = serde_json::from_str(&body)
-                .map_err(|e| client::ClientError::Other(e.into()))?;
+            let value: serde_json::Value =
+                serde_json::from_str(&body).map_err(|e| client::ClientError::Other(e.into()))?;
             let mode = if json {
                 output::OutputMode::Json
             } else {

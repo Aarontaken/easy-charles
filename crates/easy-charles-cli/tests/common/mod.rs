@@ -38,16 +38,12 @@ use bytes::Bytes;
 use http_body_util::{BodyExt, Empty};
 use hyper::body::Incoming;
 use hyper::{Method, Request, StatusCode, Uri};
-use hyper_util::client::legacy::{
-    connect::HttpConnector,
-    Client as LegacyClient,
-};
+use hyper_util::client::legacy::{connect::HttpConnector, Client as LegacyClient};
 use hyper_util::rt::TokioExecutor;
 
 pub async fn http(addr: std::net::SocketAddr, method: Method, path: &str) -> (StatusCode, Bytes) {
     let client: LegacyClient<HttpConnector, Empty<Bytes>> =
-        LegacyClient::builder(TokioExecutor::new())
-            .build(HttpConnector::new());
+        LegacyClient::builder(TokioExecutor::new()).build(HttpConnector::new());
     let uri: Uri = format!("http://{addr}{path}").parse().expect("uri");
     let req = Request::builder()
         .method(method)

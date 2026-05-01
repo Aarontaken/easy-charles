@@ -53,7 +53,11 @@ where
 {
     let method = request.method().clone();
     let path = request.uri().path().to_string();
-    let query = request.uri().query().map(ToOwned::to_owned).unwrap_or_default();
+    let query = request
+        .uri()
+        .query()
+        .map(ToOwned::to_owned)
+        .unwrap_or_default();
 
     match (method, path.as_str()) {
         (Method::GET, "/setup") => Ok(setup::render(local_addr)),
@@ -91,9 +95,8 @@ pub(crate) fn response(
 }
 
 pub(crate) fn plain(status: StatusCode, body: &str) -> Response<ProxyBody> {
-    response(status, "text/plain; charset=utf-8", body).unwrap_or_else(|_| {
-        Response::new(Full::new(Bytes::from_static(b"internal error")))
-    })
+    response(status, "text/plain; charset=utf-8", body)
+        .unwrap_or_else(|_| Response::new(Full::new(Bytes::from_static(b"internal error"))))
 }
 
 pub(crate) fn error_response(error: anyhow::Error) -> Response<ProxyBody> {
@@ -110,7 +113,9 @@ mod tests {
     #[test]
     fn body_path_is_local() {
         assert!(is_local_path("/__easy_charles_api/sessions/abc/body"));
-        assert!(is_local_path("/__easy_charles_api/sessions/123-456-deadbeef/body"));
+        assert!(is_local_path(
+            "/__easy_charles_api/sessions/123-456-deadbeef/body"
+        ));
     }
 
     #[test]

@@ -80,7 +80,9 @@ where
     // start the TLS handshake. The actual interception happens in a
     // background task once the connection is upgraded.
     tokio::spawn(async move {
-        if let Err(error) = intercept_tls(request, client_addr, runtime, authority.clone(), host).await {
+        if let Err(error) =
+            intercept_tls(request, client_addr, runtime, authority.clone(), host).await
+        {
             eprintln!("tls intercept failed for {authority}: {error:#}");
         }
     });

@@ -23,7 +23,10 @@ mod tests {
     #[test]
     fn renders_valid_svg_for_url() {
         let svg = render_svg("http://192.168.31.86:8888/cert", 6).expect("qr renders");
-        assert!(svg.starts_with("<?xml") || svg.starts_with("<svg"), "got: {svg:.80}");
+        assert!(
+            svg.starts_with("<?xml") || svg.starts_with("<svg"),
+            "got: {svg:.80}"
+        );
         assert!(svg.contains("<svg"));
         assert!(svg.contains("</svg>"));
     }

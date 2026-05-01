@@ -23,10 +23,7 @@ pub fn render_sessions(
     }
 }
 
-pub fn render_session_detail(
-    session: &Session,
-    mode: OutputMode,
-) -> Result<String, ClientError> {
+pub fn render_session_detail(session: &Session, mode: OutputMode) -> Result<String, ClientError> {
     match mode {
         OutputMode::Json => {
             serde_json::to_string_pretty(session).map_err(|e| ClientError::Other(e.into()))
@@ -123,16 +120,23 @@ fn render_devices_human(payload: &serde_json::Value) -> String {
 
 pub fn render_status(payload: &serde_json::Value, mode: OutputMode) -> Result<String, ClientError> {
     match mode {
-        OutputMode::Json => serde_json::to_string_pretty(payload)
-            .map_err(|e| ClientError::Other(e.into())),
+        OutputMode::Json => {
+            serde_json::to_string_pretty(payload).map_err(|e| ClientError::Other(e.into()))
+        }
         OutputMode::Human => Ok(render_status_human(payload)),
     }
 }
 
 fn render_status_human(payload: &serde_json::Value) -> String {
     let empty_arr = vec![];
-    let primary = payload.get("primary_address").and_then(|v| v.as_str()).unwrap_or("-");
-    let cert = payload.get("cert_url").and_then(|v| v.as_str()).unwrap_or("-");
+    let primary = payload
+        .get("primary_address")
+        .and_then(|v| v.as_str())
+        .unwrap_or("-");
+    let cert = payload
+        .get("cert_url")
+        .and_then(|v| v.as_str())
+        .unwrap_or("-");
     let allow = payload
         .get("allowlist")
         .and_then(|v| v.as_array())
@@ -254,8 +258,7 @@ mod tests {
     #[test]
     fn json_mode_round_trips_through_serde() {
         let out = render_sessions(&fixture(), OutputMode::Json).expect("ok");
-        let parsed: Vec<SessionSummary> =
-            serde_json::from_str(&out).expect("valid JSON array");
+        let parsed: Vec<SessionSummary> = serde_json::from_str(&out).expect("valid JSON array");
         assert_eq!(parsed.len(), 1);
         assert_eq!(parsed[0].id, "abc");
         assert_eq!(parsed[0].host, "api.example.com");
@@ -265,9 +268,15 @@ mod tests {
     #[test]
     fn empty_session_list_renders_in_both_modes() {
         let empty: Vec<SessionSummary> = vec![];
-        assert_eq!(render_sessions(&empty, OutputMode::Json).expect("json"), "[]");
+        assert_eq!(
+            render_sessions(&empty, OutputMode::Json).expect("json"),
+            "[]"
+        );
         let table = render_sessions(&empty, OutputMode::Human).expect("human");
-        assert!(table.contains("Method"), "table header always present, got: {table}");
+        assert!(
+            table.contains("Method"),
+            "table header always present, got: {table}"
+        );
     }
 
     #[test]
@@ -294,8 +303,8 @@ mod tests {
 
     #[test]
     fn devices_human_handles_empty() {
-        let out = render_devices(&serde_json::json!({"devices": []}), OutputMode::Human)
-            .expect("ok");
+        let out =
+            render_devices(&serde_json::json!({"devices": []}), OutputMode::Human).expect("ok");
         assert_eq!(out, "no devices connected yet");
     }
 
@@ -327,7 +336,10 @@ mod tests {
         let out = render_devices(&payload, OutputMode::Human).expect("ok");
         assert!(out.contains("1.2.3.4"), "got: {out}");
         assert!(out.contains("no"), "got: {out}");
-        assert!(out.contains(" - "), "expected dash fallback for missing fields, got: {out}");
+        assert!(
+            out.contains(" - "),
+            "expected dash fallback for missing fields, got: {out}"
+        );
     }
 
     #[test]

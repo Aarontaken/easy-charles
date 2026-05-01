@@ -23,7 +23,6 @@ pub(super) fn render(local_addr: SocketAddr) -> Response<ProxyBody> {
         .replace("{{CURRENT_ADDR}}", &current_addr)
         .replace("{{PORT}}", &local_addr.port().to_string());
 
-    super::response(StatusCode::OK, "text/html; charset=utf-8", html).unwrap_or_else(|error| {
-        super::error_response(error)
-    })
+    super::response(StatusCode::OK, "text/html; charset=utf-8", html)
+        .unwrap_or_else(|error| super::error_response(error))
 }

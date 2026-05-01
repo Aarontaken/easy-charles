@@ -53,7 +53,10 @@ fn cert_response(pem: String) -> Result<Response<ProxyBody>> {
         .body(Full::new(Bytes::from(pem)))?)
 }
 
-pub(super) fn sessions<S>(runtime: &Arc<ProxyRuntime<S>>, query: &str) -> Result<Response<ProxyBody>>
+pub(super) fn sessions<S>(
+    runtime: &Arc<ProxyRuntime<S>>,
+    query: &str,
+) -> Result<Response<ProxyBody>>
 where
     S: SessionStore + 'static,
 {
@@ -365,10 +368,9 @@ fn percent_decode(value: &str) -> String {
                 i += 1;
             }
             b'%' if i + 2 < bytes.len() => {
-                if let Ok(byte) = u8::from_str_radix(
-                    std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or(""),
-                    16,
-                ) {
+                if let Ok(byte) =
+                    u8::from_str_radix(std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or(""), 16)
+                {
                     out.push(byte);
                     i += 3;
                 } else {
@@ -407,9 +409,7 @@ mod tests {
 
     #[test]
     fn parses_session_filter_with_multi_device() {
-        let filter = parse_session_filter(
-            "host=api&device=192.168.31.55&device=192.168.31.42",
-        );
+        let filter = parse_session_filter("host=api&device=192.168.31.55&device=192.168.31.42");
         assert_eq!(filter.host.as_deref(), Some("api"));
         assert_eq!(
             filter.client_ips,
@@ -444,9 +444,7 @@ mod tests {
 
     #[test]
     fn parses_session_filter_ignores_invalid_thresholds() {
-        let filter = parse_session_filter(
-            "min_duration_ms=abc&min_size=-1&status_class=12",
-        );
+        let filter = parse_session_filter("min_duration_ms=abc&min_size=-1&status_class=12");
         assert!(filter.min_duration_ms.is_none(), "unparsable u128 → None");
         assert!(filter.min_response_size.is_none(), "unparsable u64 → None");
         assert!(filter.status_class.is_none(), "out-of-range class → None");
@@ -491,8 +489,8 @@ mod tests {
 
     #[test]
     fn cert_response_advertises_crt_filename_and_ca_mime() {
-        let response = cert_response("-----BEGIN CERTIFICATE-----\n".into())
-            .expect("response built");
+        let response =
+            cert_response("-----BEGIN CERTIFICATE-----\n".into()).expect("response built");
         assert_eq!(response.status(), StatusCode::OK);
         let ct = response
             .headers()
@@ -592,15 +590,40 @@ mod tests {
         session.response_body_preview.text = "PNG!".to_string();
         runtime.store.insert(session);
 
-        let response = session_body(&runtime, "/__easy_charles_api/sessions/abc/body", "dir=resp");
+        let response = session_body(
+            &runtime,
+            "/__easy_charles_api/sessions/abc/body",
+            "dir=resp",
+        );
         assert_eq!(response.status(), StatusCode::OK);
 
-        let ct = response.headers().get(CONTENT_TYPE).unwrap().to_str().unwrap();
-        assert_eq!(ct, "application/octet-stream", "default must be octet-stream");
-        let nosniff = response.headers().get("X-Content-Type-Options").unwrap().to_str().unwrap();
+        let ct = response
+            .headers()
+            .get(CONTENT_TYPE)
+            .unwrap()
+            .to_str()
+            .unwrap();
+        assert_eq!(
+            ct, "application/octet-stream",
+            "default must be octet-stream"
+        );
+        let nosniff = response
+            .headers()
+            .get("X-Content-Type-Options")
+            .unwrap()
+            .to_str()
+            .unwrap();
         assert_eq!(nosniff, "nosniff");
-        let disp = response.headers().get(CONTENT_DISPOSITION).unwrap().to_str().unwrap();
-        assert!(disp.starts_with("attachment"), "default must be attachment, got {disp}");
+        let disp = response
+            .headers()
+            .get(CONTENT_DISPOSITION)
+            .unwrap()
+            .to_str()
+            .unwrap();
+        assert!(
+            disp.starts_with("attachment"),
+            "default must be attachment, got {disp}"
+        );
 
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
         assert_eq!(&bytes[..], b"PNG!");
@@ -630,11 +653,26 @@ mod tests {
             "dir=resp&inline=1",
         );
         assert_eq!(response.status(), StatusCode::OK);
-        let ct = response.headers().get(CONTENT_TYPE).unwrap().to_str().unwrap();
+        let ct = response
+            .headers()
+            .get(CONTENT_TYPE)
+            .unwrap()
+            .to_str()
+            .unwrap();
         assert_eq!(ct, "image/png", "inline=1 must keep original mime");
-        let nosniff = response.headers().get("X-Content-Type-Options").unwrap().to_str().unwrap();
+        let nosniff = response
+            .headers()
+            .get("X-Content-Type-Options")
+            .unwrap()
+            .to_str()
+            .unwrap();
         assert_eq!(nosniff, "nosniff", "nosniff is mandatory in both modes");
-        let disp = response.headers().get(CONTENT_DISPOSITION).unwrap().to_str().unwrap();
+        let disp = response
+            .headers()
+            .get(CONTENT_DISPOSITION)
+            .unwrap()
+            .to_str()
+            .unwrap();
         assert!(disp.starts_with("inline"), "got {disp}");
 
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
@@ -648,7 +686,11 @@ mod tests {
 
         let test = test_runtime();
         let runtime = Arc::new(test.runtime);
-        let response = session_body(&runtime, "/__easy_charles_api/sessions/missing/body", "dir=resp");
+        let response = session_body(
+            &runtime,
+            "/__easy_charles_api/sessions/missing/body",
+            "dir=resp",
+        );
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
     }
 
@@ -662,7 +704,11 @@ mod tests {
         let session = mk_session("empty");
         runtime.store.insert(session);
 
-        let response = session_body(&runtime, "/__easy_charles_api/sessions/empty/body", "dir=resp");
+        let response = session_body(
+            &runtime,
+            "/__easy_charles_api/sessions/empty/body",
+            "dir=resp",
+        );
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
     }
 
@@ -675,7 +721,11 @@ mod tests {
         let runtime = Arc::new(test.runtime);
         runtime.store.insert(mk_session("x"));
 
-        let response = session_body(&runtime, "/__easy_charles_api/sessions/x/body", "dir=banana");
+        let response = session_body(
+            &runtime,
+            "/__easy_charles_api/sessions/x/body",
+            "dir=banana",
+        );
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     }
 
@@ -693,7 +743,11 @@ mod tests {
         session.response_body_preview.text = "deadbeef".to_string();
         runtime.store.insert(session);
 
-        let response = session_body(&runtime, "/__easy_charles_api/sessions/bin/body", "dir=resp");
+        let response = session_body(
+            &runtime,
+            "/__easy_charles_api/sessions/bin/body",
+            "dir=resp",
+        );
         assert_eq!(response.status(), StatusCode::OK);
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
         assert_eq!(&bytes[..], &[0xde, 0xad, 0xbe, 0xef]);
@@ -708,8 +762,7 @@ mod tests {
         let test = test_runtime();
         let runtime = Arc::new(test.runtime);
 
-        let response = status(&runtime, "127.0.0.1:8888".parse().unwrap())
-            .expect("response built");
+        let response = status(&runtime, "127.0.0.1:8888".parse().unwrap()).expect("response built");
         assert_eq!(response.status(), StatusCode::OK);
 
         let bytes = response.into_body().collect().await.unwrap().to_bytes();

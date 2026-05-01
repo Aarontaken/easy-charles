@@ -124,7 +124,10 @@ mod tests {
     #[tokio::test]
     async fn fetch_text_unreachable_returns_unreachable_variant() {
         let err = fetch_text("127.0.0.1:1", "/check").await.unwrap_err();
-        assert!(matches!(err, ClientError::Unreachable { .. }), "got {err:?}");
+        assert!(
+            matches!(err, ClientError::Unreachable { .. }),
+            "got {err:?}"
+        );
     }
 
     #[test]

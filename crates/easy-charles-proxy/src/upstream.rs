@@ -200,8 +200,8 @@ mod tests {
 
     #[test]
     fn rejects_non_200() {
-        let err =
-            parse_connect_status(b"HTTP/1.1 407 Proxy Authentication Required\r\n\r\n").unwrap_err();
+        let err = parse_connect_status(b"HTTP/1.1 407 Proxy Authentication Required\r\n\r\n")
+            .unwrap_err();
         assert!(err.to_string().contains("407"));
     }
 
