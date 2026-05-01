@@ -329,6 +329,57 @@
     .type-badge.vid { background: var(--ec-type-vid); }
     .type-badge.aud { background: var(--ec-type-aud); }
     .type-badge.oth { background: var(--ec-type-oth); }
+
+    /* ====== ec-inspect hover overlays (added by task 10) ====== */
+    .table-row { position: relative; }
+    .table-row > .col-method,
+    .table-row > .col-type,
+    .table-row > .col-host,
+    .table-row > .col-device,
+    .table-row > .col-status { position: relative; }
+
+    .cell-hover {
+      display: none;
+      position: absolute; top: 100%; left: 0;
+      z-index: 4;
+      padding: 2px;
+      background: var(--surface);
+      border: 1px solid var(--border); border-radius: 6px;
+      box-shadow: var(--ec-shadow-pop);
+      white-space: nowrap;
+      gap: 4px;
+    }
+    .cell-hover button {
+      height: 22px; padding: 0 8px;
+      background: transparent; border: 0; border-radius: 4px;
+      color: var(--text); font-size: 11px; cursor: pointer;
+    }
+    .cell-hover button:hover { background: var(--accent-soft); color: var(--accent); }
+
+    .col-method:hover > .cell-hover.for-method { display: flex; }
+    .col-type:hover > .cell-hover.for-type     { display: flex; }
+    .col-device:hover > .cell-hover.for-device { display: flex; }
+    .col-status:hover > .cell-hover.for-status { display: flex; }
+    .host-text:hover ~ .cell-hover.for-host    { display: flex; }
+    .path-text:hover ~ .cell-hover.for-path    { display: flex; left: 60px; }
+    .cell-hover:hover { display: flex; }
+
+    .row-hover-actions {
+      display: none;
+      position: absolute; top: 50%; right: 16px;
+      transform: translateY(-50%);
+      gap: 4px; z-index: 3;
+      padding: 2px 4px;
+      background: var(--surface);
+      border: 1px solid var(--border); border-radius: 6px;
+      box-shadow: var(--ec-shadow-pop);
+    }
+    .row-hover-actions .ec-btn {
+      height: 22px; padding: 0 6px; background: transparent; border: 0;
+    }
+    .row-hover-actions .ec-btn:hover { background: var(--accent-soft); color: var(--accent); }
+    .table-row:hover .row-hover-actions { display: flex; }
+    /* ====== end task 10 ====== */
   </style>
 </head>
 <body>
@@ -903,22 +954,91 @@
         const size = fmtBytes(s.response_body_size);
         const isStarred = state.starred?.has(s.id);
         return `
-          <div class="table-row" data-id="${escapeHtml(s.id)}" aria-selected="${s.id === state.selectedId}">
+          <div class="table-row" data-id="${escapeHtml(s.id)}" data-host="${escapeHtml(s.host)}" data-path="${escapeHtml(s.path)}" data-method="${escapeHtml(s.method)}" data-mime="${escapeHtml(s.response_content_type ?? '')}" data-status="${escapeHtml(String(status))}" data-device="${escapeHtml(ip)}" aria-selected="${s.id === state.selectedId}">
             <div class="col-star">${isStarred ? '<svg class="ic"><use href="#ic-star-fill"/></svg>' : ''}</div>
             <div class="col-time">${escapeHtml(fmtTime(s.started_at))}</div>
-            <div class="col-method" data-m="${mb}">${escapeHtml(s.method)}</div>
-            <div class="col-type"><span class="type-badge ${t.cls}">${t.code}</span></div>
-            <div class="col-host"><b>${escapeHtml(s.host)}</b><span class="path"> ${escapeHtml(s.path)}</span></div>
+            <div class="col-method" data-m="${mb}">${escapeHtml(s.method)}
+              <div class="cell-hover for-method"><button data-act="filter-method">只看 ${escapeHtml(s.method)}</button></div>
+            </div>
+            <div class="col-type"><span class="type-badge ${t.cls}">${t.code}</span>
+              <div class="cell-hover for-type"><button data-act="filter-type">只看此类型</button></div>
+            </div>
+            <div class="col-host">
+              <b class="host-text">${escapeHtml(s.host)}</b><!--
+           --><span class="path-text"> ${escapeHtml(s.path)}</span>
+              <div class="cell-hover for-host">
+                <button data-act="filter-host">只看此 host</button>
+                <button data-act="mute-host">屏蔽此 host</button>
+              </div>
+              <div class="cell-hover for-path">
+                <button data-act="filter-path">只看此 path</button>
+                <button data-act="mute-path">屏蔽此 path</button>
+              </div>
+            </div>
             <div class="col-size">${escapeHtml(size)}</div>
-            <div class="col-device">${escapeHtml(primary || ip)}</div>
-            <div class="col-status" data-c="${sb}">${escapeHtml(String(status))}</div>
+            <div class="col-device">${escapeHtml(primary || ip)}
+              <div class="cell-hover for-device"><button data-act="filter-device">只看此设备</button></div>
+            </div>
+            <div class="col-status" data-c="${sb}">${escapeHtml(String(status))}
+              <div class="cell-hover for-status"><button data-act="filter-status">只看 ${escapeHtml(String(status))}</button></div>
+            </div>
             <div class="col-dur">${escapeHtml(fmtDur(s.duration_ms))}</div>
+            <div class="row-hover-actions">
+              <button class="ec-btn" data-act="copy-url" title="复制 URL"><svg class="ic"><use href="#ic-link"/></svg></button>
+              <button class="ec-btn" data-act="copy-curl" title="复制 cURL"><svg class="ic"><use href="#ic-terminal"/></svg></button>
+              <button class="ec-btn" data-act="row-more" title="更多"><svg class="ic"><use href="#ic-chevron-down"/></svg></button>
+            </div>
           </div>`;
       }).join("");
 
-      for (const row of els.tableBody.querySelectorAll(".table-row")) {
-        row.addEventListener("click", () => selectSession(row.dataset.id));
+      els.tableBody.onclick = (e) => {
+        const actBtn = e.target.closest('[data-act]');
+        const row = e.target.closest('.table-row');
+        if (!row) return;
+        if (actBtn) {
+          handleRowAction(actBtn.dataset.act, row);
+          e.stopPropagation();
+          return;
+        }
+        selectSession(row.dataset.id);
+      };
+    }
+
+    function handleRowAction(act, row) {
+      const id = row.dataset.id;
+      const host = row.dataset.host;
+      const path = row.dataset.path;
+      const method = row.dataset.method;
+      const status = row.dataset.status;
+      const device = row.dataset.device;
+      const session = state.sessions.find(s => s.id === id);
+
+      switch (act) {
+        case 'filter-host':   els.search.value = `host:${host}`;     state.search = els.search.value; applyFilterAndRender(); break;
+        case 'filter-path':   els.search.value = `path:${path}`;     state.search = els.search.value; applyFilterAndRender(); break;
+        case 'filter-method': els.search.value = `method:${method}`; state.search = els.search.value; applyFilterAndRender(); break;
+        case 'filter-status': els.search.value = `status:${status}`; state.search = els.search.value; applyFilterAndRender(); break;
+        case 'filter-type':   showToast('类型过滤将在本轮稍后接入'); break;
+        case 'filter-device': showToast(`设备过滤已切到 ${device}（占位，实际由 chip 控制）`); break;
+        case 'mute-host':     showToast(`屏蔽 ${host}（实现在 task 18）`); break;
+        case 'mute-path':     showToast(`屏蔽 ${path}（实现在 task 18）`); break;
+        case 'copy-url':
+          if (session) { navigator.clipboard.writeText(`${session.scheme}://${session.host}:${session.port}${session.path}`); showToast('已复制 URL'); }
+          break;
+        case 'copy-curl':
+          if (session) loadDetailThen(id, (full) => { navigator.clipboard.writeText(sessionToCurl(full)); showToast('已复制 cURL'); });
+          break;
+        case 'row-more':      showToast('更多菜单将在 task 11 接入'); break;
+        default: console.warn('unhandled row action', act);
       }
+    }
+
+    async function loadDetailThen(id, fn) {
+      try {
+        const r = await fetch(`/__easy_charles_api/sessions/${encodeURIComponent(id)}`, { cache: 'no-store' });
+        if (!r.ok) { showToast('加载失败'); return; }
+        fn(await r.json());
+      } catch (e) { showToast(`加载失败: ${e.message}`); }
     }
 
     function selectSession(id) {
