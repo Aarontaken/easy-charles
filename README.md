@@ -126,6 +126,12 @@ What works today:
   proxy address, scan-to-install cert QR code, live connected-clients
   list). Android onboarding page at `/setup`, cert download at `/cert`,
   health check at `/check`.
+- Inspect experience at `/app`: type/size columns, JSON tree viewer with
+  jq-path copy, inline media preview (image/video/audio/font/PDF), mute
+  rules with import/export, field-prefix search
+  (`host:`/`path:`/`status:`/`mime:`/`device:`/`method:`), advanced
+  filter drawer, starred sessions, follow-latest with "new N" chip, and
+  virtual-scrolled table once a filter exceeds 200 rows.
 - JSON API:
   - `/__easy_charles_api/sessions[?host=..&method=..&status=..&path=..]`
   - `/__easy_charles_api/sessions/<id>`
