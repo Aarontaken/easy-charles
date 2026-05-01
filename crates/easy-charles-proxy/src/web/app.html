@@ -486,6 +486,12 @@
     .ec-mute-row .note { height: 24px; padding: 0 6px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); color: var(--text); font: inherit; font-size: 11px; }
     .ec-toast-undo { background: transparent; border: 0; color: var(--accent); cursor: pointer; font: inherit; padding: 0 4px; }
     /* ====== end task 18 ====== */
+
+    /* ====== clear-group (task 19) ====== */
+    .ec-clear-group { display: inline-flex; }
+    .ec-clear-group .ec-btn:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; border-right-width: 0; }
+    .ec-clear-group .ec-btn:last-child  { border-top-left-radius: 0; border-bottom-left-radius: 0; padding: 0 6px; }
+    /* ====== end task 19 ====== */
   </style>
 </head>
 <body>
@@ -504,7 +510,10 @@
 
     <div class="toolbar">
       <input id="search" type="search" placeholder="搜索：host:api  status:5xx  mime:json  device:192.168.31.55  method:POST">
-      <button class="clear-btn" id="clear-btn" type="button" title="清空所有 session"><svg class="ic"><use href="#ic-trash"/></svg> 清理</button>
+      <span class="ec-clear-group">
+        <button class="ec-btn" id="clear-btn" type="button" title="清空非收藏请求"><svg class="ic"><use href="#ic-trash"/></svg> 清理</button>
+        <button class="ec-btn" id="clear-all-btn" type="button" title="清空全部（含收藏）"><svg class="ic"><use href="#ic-chevron-down"/></svg></button>
+      </span>
       <div class="seg">
         <button id="seg-all" aria-pressed="true" type="button">全部 (0)</button>
         <button id="seg-err" aria-pressed="false" type="button">错误 (0)</button>
@@ -687,6 +696,7 @@
       status: null,
       selectedSessionId: null,
       selectedSession: null,
+      starredSessions: new Map(),
 
       search: '',
       segment: 'all',
@@ -735,6 +745,16 @@
     defineReducer('mute/toggle', (s, a) => ({ ...s, muteRules: s.muteRules.map(r => r.id === a.id ? { ...r, enabled: !r.enabled } : r) }), { persist: ['muteRules'] });
     defineReducer('mute/setNote', (s, a) => ({ ...s, muteRules: s.muteRules.map(r => r.id === a.id ? { ...r, note: a.note } : r) }), { persist: ['muteRules'] });
     defineReducer('mute/replaceAll', (s, a) => ({ ...s, muteRules: a.rules }), { persist: ['muteRules'] });
+    defineReducer('data/cacheStarred', (s, a) => {
+      const next = new Map(s.starredSessions ?? new Map());
+      next.set(a.session.id, a.session);
+      return { ...s, starredSessions: next };
+    });
+    defineReducer('data/dropStarredCache', (s, a) => {
+      const next = new Map(s.starredSessions ?? new Map());
+      next.delete(a.id);
+      return { ...s, starredSessions: next };
+    });
     // ===== end generic reducers ==================================
 
     const state = {
@@ -1724,6 +1744,9 @@
         const r = await fetch(`/__easy_charles_api/sessions/${encodeURIComponent(id)}`, { cache: "no-store" });
         if (!r.ok) { renderDetailEmpty("加载失败"); return; }
         const session = await r.json();
+        if (state.starred?.has(id)) {
+          dispatch({ type: 'data/cacheStarred', session });
+        }
         renderDetail(session);
       } catch (e) {
         renderDetailEmpty(e.message || "加载失败");
@@ -2013,16 +2036,25 @@
     els.segErr.addEventListener("click", () => { state.segment = "err"; els.segAll.setAttribute("aria-pressed", "false"); els.segErr.setAttribute("aria-pressed", "true"); applyFilterAndRender(); });
 
     // ---------- clear ----------
-    els.clearBtn.addEventListener("click", async () => {
+    els.clearBtn.addEventListener("click", async (e) => {
+      const dropAll = e.altKey;
       try {
         const r = await fetch("/__easy_charles_api/sessions", { method: "DELETE" });
         if (!r.ok) { showToast(`清理失败 (${r.status})`); return; }
         const data = await r.json();
-        state.sessions = [];
+
+        if (dropAll) {
+          state.sessions = [];
+          showToast(`已清空 ${data.cleared ?? 0} 条`);
+        } else {
+          const starredCache = getState().starredSessions ?? new Map();
+          const kept = [...starredCache.values()].map(s => s.summary ?? s);
+          state.sessions = kept;
+          showToast(`已清空 ${(data.cleared ?? 0) - kept.length} 条（保留 ${kept.length} 条收藏）`);
+        }
         state.selectedId = null;
         applyFilterAndRender();
         renderDetailEmpty("");
-        showToast(`已清空 ${data.cleared ?? 0} 条`);
       } catch (e) {
         showToast(`清理失败: ${e.message}`);
       }
@@ -2263,6 +2295,13 @@
       paintMuteList(); applyFilterAndRender(); updateMuteCount();
     });
     // ===== end mute drawer ========================================
+
+    // ===== clear-all confirm (task 19) ===========================
+    document.getElementById('clear-all-btn').addEventListener('click', () => {
+      if (!confirm('清空全部请求（含收藏）？此操作不可撤销。')) return;
+      els.clearBtn.dispatchEvent(new MouseEvent('click', { altKey: true }));
+    });
+    // ===== end clear-all ==========================================
 
     // ---------- init ----------
     initTheme();
