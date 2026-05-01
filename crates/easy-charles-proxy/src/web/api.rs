@@ -197,9 +197,18 @@ fn parse_session_filter(query: &str) -> SessionFilter {
         host: query_param(query, "host"),
         method: query_param(query, "method"),
         status_code: query_param(query, "status").and_then(|value| value.parse().ok()),
+        status_class: query_param(query, "status_class")
+            .and_then(|value| value.parse::<u8>().ok())
+            .filter(|c| (1..=5).contains(c)),
         path_contains: query_param(query, "path"),
         client_ips: query_param_all(query, "device"),
-        ..Default::default()
+        mime_prefixes: query_param_all(query, "mime"),
+        min_duration_ms: query_param(query, "min_duration_ms")
+            .and_then(|value| value.parse::<u128>().ok()),
+        min_response_size: query_param(query, "min_size")
+            .and_then(|value| value.parse::<u64>().ok()),
+        since: query_param(query, "since"),
+        until: query_param(query, "until"),
     }
 }
 
@@ -307,6 +316,35 @@ mod tests {
     fn parses_session_filter_no_device_yields_empty_list() {
         let filter = parse_session_filter("host=api");
         assert!(filter.client_ips.is_empty());
+    }
+
+    #[test]
+    fn parses_session_filter_with_mime_thresholds_and_window() {
+        let filter = parse_session_filter(
+            "mime=application%2Fjson&mime=image%2F\
+             &min_duration_ms=500&min_size=10240\
+             &since=2026-04-30T10:00:00Z&until=2026-04-30T11:00:00Z\
+             &status_class=5",
+        );
+        assert_eq!(
+            filter.mime_prefixes,
+            vec!["application/json".to_string(), "image/".to_string()]
+        );
+        assert_eq!(filter.min_duration_ms, Some(500));
+        assert_eq!(filter.min_response_size, Some(10240));
+        assert_eq!(filter.since.as_deref(), Some("2026-04-30T10:00:00Z"));
+        assert_eq!(filter.until.as_deref(), Some("2026-04-30T11:00:00Z"));
+        assert_eq!(filter.status_class, Some(5));
+    }
+
+    #[test]
+    fn parses_session_filter_ignores_invalid_thresholds() {
+        let filter = parse_session_filter(
+            "min_duration_ms=abc&min_size=-1&status_class=12",
+        );
+        assert!(filter.min_duration_ms.is_none(), "unparsable u128 → None");
+        assert!(filter.min_response_size.is_none(), "unparsable u64 → None");
+        assert!(filter.status_class.is_none(), "out-of-range class → None");
     }
 
     #[test]
