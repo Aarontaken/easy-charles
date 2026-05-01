@@ -34,12 +34,14 @@ pub(crate) fn is_local_path(path: &str) -> bool {
             | "/app"
             | "/cert"
             | "/check"
+            | "/favicon.ico"
             | "/__easy_charles_api/sessions"
             | "/__easy_charles_api/devices"
             | "/__easy_charles_api/export"
             | "/__easy_charles_api/qr"
             | "/__easy_charles_api/status"
     ) || path.starts_with("/__easy_charles_api/sessions/")
+        || path.starts_with("/.well-known/")
 }
 
 pub(crate) async fn handle_local_request<S>(
@@ -64,6 +66,8 @@ where
         (Method::GET, "/app") => Ok(app::render(local_addr)),
         (Method::GET, "/check") => api::check(local_addr),
         (Method::GET, "/cert") => Ok(api::cert(runtime, client_addr)),
+        (Method::GET, "/favicon.ico") => Ok(favicon()),
+        (Method::GET, _) if path.starts_with("/.well-known/") => Ok(well_known_404()),
         (Method::GET, "/__easy_charles_api/sessions") => api::sessions(runtime, &query),
         (Method::DELETE, "/__easy_charles_api/sessions") => api::clear_sessions(runtime),
         (Method::GET, "/__easy_charles_api/devices") => api::devices(runtime),
@@ -99,6 +103,29 @@ pub(crate) fn plain(status: StatusCode, body: &str) -> Response<ProxyBody> {
         .unwrap_or_else(|_| Response::new(Full::new(Bytes::from_static(b"internal error"))))
 }
 
+/// Empty `204` response with a long Cache-Control so browsers stop hammering
+/// the proxy for a favicon that doesn't exist (otherwise some browsers retry
+/// on every navigation / poll, eventually exhausting the proxy's FD budget).
+fn favicon() -> Response<ProxyBody> {
+    Response::builder()
+        .status(StatusCode::NO_CONTENT)
+        .header("Cache-Control", "public, max-age=86400, immutable")
+        .body(Full::new(Bytes::new()))
+        .unwrap_or_else(|err| error_response(err.into()))
+}
+
+/// Same idea for `/.well-known/*` (Chrome DevTools, PWA manifests, etc.):
+/// return a cacheable 404 so browsers stop poking the proxy and we don't
+/// pollute the captured-session list.
+fn well_known_404() -> Response<ProxyBody> {
+    Response::builder()
+        .status(StatusCode::NOT_FOUND)
+        .header(CONTENT_TYPE, "text/plain; charset=utf-8")
+        .header("Cache-Control", "public, max-age=86400, immutable")
+        .body(Full::new(Bytes::from_static(b"not found")))
+        .unwrap_or_else(|err| error_response(err.into()))
+}
+
 pub(crate) fn error_response(error: anyhow::Error) -> Response<ProxyBody> {
     plain(
         StatusCode::INTERNAL_SERVER_ERROR,
@@ -122,5 +149,44 @@ mod tests {
     fn body_path_is_distinct_from_detail() {
         assert!(is_local_path("/__easy_charles_api/sessions/abc"));
         assert!(is_local_path("/__easy_charles_api/sessions/abc/body"));
+    }
+
+    #[test]
+    fn favicon_is_local_so_browser_pings_dont_get_captured_or_forwarded() {
+        assert!(is_local_path("/favicon.ico"));
+    }
+
+    #[test]
+    fn favicon_handler_returns_204_with_long_cache() {
+        let resp = favicon();
+        assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+        let cc = resp
+            .headers()
+            .get("Cache-Control")
+            .expect("Cache-Control")
+            .to_str()
+            .unwrap();
+        assert!(cc.contains("max-age=86400"), "got: {cc}");
+    }
+
+    #[test]
+    fn well_known_paths_are_local_so_chrome_devtools_pings_dont_get_captured() {
+        assert!(is_local_path(
+            "/.well-known/appspecific/com.chrome.devtools.json"
+        ));
+        assert!(is_local_path("/.well-known/security.txt"));
+    }
+
+    #[test]
+    fn well_known_handler_returns_cached_404() {
+        let resp = well_known_404();
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+        let cc = resp
+            .headers()
+            .get("Cache-Control")
+            .expect("Cache-Control")
+            .to_str()
+            .unwrap();
+        assert!(cc.contains("max-age=86400"), "got: {cc}");
     }
 }

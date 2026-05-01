@@ -1,6 +1,6 @@
 use std::net::SocketAddr;
 
-use http::{Response, StatusCode};
+use http::{Response, StatusCode, header::CACHE_CONTROL};
 
 use crate::ProxyBody;
 
@@ -12,8 +12,12 @@ pub(super) fn render(local_addr: SocketAddr) -> Response<ProxyBody> {
     let html = APP_HTML
         .replace("{{APP_BASE}}", &app_base)
         .replace("{{ICONS_SVG}}", ICONS_SVG);
-    super::response(StatusCode::OK, "text/html; charset=utf-8", html)
-        .unwrap_or_else(super::error_response)
+    let mut response = super::response(StatusCode::OK, "text/html; charset=utf-8", html)
+        .unwrap_or_else(super::error_response);
+    response
+        .headers_mut()
+        .insert(CACHE_CONTROL, "no-store, must-revalidate".parse().unwrap());
+    response
 }
 
 #[cfg(test)]
@@ -34,5 +38,20 @@ mod tests {
         assert!(html.contains("ic-search"), "icons.svg not inlined");
         assert!(!html.contains("{{ICONS_SVG}}"), "placeholder still present");
         assert!(!html.contains("{{APP_BASE}}"), "placeholder still present");
+    }
+
+    #[tokio::test]
+    async fn render_sets_no_store_so_browsers_pick_up_changes() {
+        let response = render("127.0.0.1:8888".parse().unwrap());
+        let cache_control = response
+            .headers()
+            .get(CACHE_CONTROL)
+            .expect("Cache-Control header missing")
+            .to_str()
+            .unwrap();
+        assert!(
+            cache_control.contains("no-store"),
+            "expected no-store, got: {cache_control}"
+        );
     }
 }
