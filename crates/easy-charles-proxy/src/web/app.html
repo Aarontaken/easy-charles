@@ -375,6 +375,125 @@
   <script>
     const APP_BASE = "{{APP_BASE}}";
 
+    // ===== mini store ============================================
+    // Single source of truth. Reducers receive (state, action) and
+    // return a new state. dispatch() is synchronous; rendering is
+    // batched via requestAnimationFrame. localStorage writes are
+    // 200ms debounced and only run when the action's `persist` set
+    // includes the affected slice.
+
+    const reducers = {};
+    const persistKeys = {}; // sliceName -> localStorage key
+    const renderListeners = new Set();
+
+    let _state = null;
+    let _renderScheduled = false;
+    const _persistTimers = {};
+
+    function getState() { return _state; }
+
+    function defineReducer(actionType, fn, opts = {}) {
+      reducers[actionType] = fn;
+      if (opts.persist) {
+        for (const slice of opts.persist) {
+          persistKeys[slice] ??= `ec.${slice}`;
+        }
+      }
+    }
+
+    function dispatch(action) {
+      const fn = reducers[action.type];
+      if (!fn) {
+        console.warn('[ec] unknown action', action.type);
+        return;
+      }
+      const next = fn(_state, action) ?? _state;
+      const persistSlices = Object.keys(persistKeys).filter(
+        slice => _state?.[slice] !== next?.[slice]
+      );
+      _state = next;
+      scheduleRender();
+      for (const slice of persistSlices) {
+        scheduleSliceWrite(slice);
+      }
+    }
+
+    function scheduleRender() {
+      if (_renderScheduled) return;
+      _renderScheduled = true;
+      requestAnimationFrame(() => {
+        _renderScheduled = false;
+        for (const fn of renderListeners) fn(_state);
+      });
+    }
+
+    function onRender(fn) { renderListeners.add(fn); return () => renderListeners.delete(fn); }
+
+    function scheduleSliceWrite(slice) {
+      clearTimeout(_persistTimers[slice]);
+      _persistTimers[slice] = setTimeout(() => {
+        const key = persistKeys[slice];
+        const value = _state[slice];
+        try {
+          const serial = value instanceof Set ? [...value]
+                       : value;
+          localStorage.setItem(key, JSON.stringify(serial));
+        } catch (e) {
+          console.warn(`[ec] persist ${slice} failed`, e);
+        }
+      }, 200);
+    }
+
+    function hydrateSlice(slice, defaultValue, isSet = false) {
+      try {
+        const raw = localStorage.getItem(`ec.${slice}`);
+        if (raw == null) return defaultValue;
+        const parsed = JSON.parse(raw);
+        return isSet ? new Set(parsed) : parsed;
+      } catch {
+        return defaultValue;
+      }
+    }
+
+    // ---------- initial state ----------
+    _state = {
+      sessions: [],
+      devices: [],
+      status: null,
+      selectedSessionId: null,
+      selectedSession: null,
+
+      search: '',
+      segment: 'all',
+      typeFilter: hydrateSlice('typeFilter', new Set(), true),
+      advFilter: hydrateSlice('advFilter', {}),
+      activePreset: null,
+      activeDetailTab: 'overview',
+      jsonViewMode: 'tree',
+      paused: false,
+      follow: hydrateSlice('follow', true),
+
+      starred: hydrateSlice('starred', new Set(), true),
+      muteRules: hydrateSlice('muteRules', []),
+      hideMuted: hydrateSlice('hideMuted', true),
+      presets: hydrateSlice('presets', []),
+      offChips: hydrateSlice('offChips', new Set(), true),
+    };
+
+    // ===== end mini store ========================================
+
+    // ===== generic action reducers ===============================
+    defineReducer('view/setSearch', (s, a) => ({ ...s, search: a.value }));
+    defineReducer('view/setSegment', (s, a) => ({ ...s, segment: a.value }));
+    defineReducer('pref/setFollow', (s, a) => ({ ...s, follow: !!a.value }), { persist: ['follow'] });
+    defineReducer('pref/setHideMuted', (s, a) => ({ ...s, hideMuted: !!a.value }), { persist: ['hideMuted'] });
+    defineReducer('pref/toggleStar', (s, a) => {
+      const next = new Set(s.starred);
+      if (next.has(a.id)) next.delete(a.id); else next.add(a.id);
+      return { ...s, starred: next };
+    }, { persist: ['starred'] });
+    // ===== end generic reducers ==================================
+
     const state = {
       sessions: [],
       devices: [],
