@@ -117,6 +117,112 @@ where
     }
 }
 
+/// Serve the raw request or response body bytes for one session.
+///
+/// Query: `?dir=req|resp[&inline=0|1]`. Default `inline=0` returns the
+/// payload as `application/octet-stream` + `Content-Disposition: attachment`,
+/// guaranteed safe to download or stream regardless of original mime.
+/// `inline=1` returns the original mime so `<img>` / `<video>` / `<audio>`
+/// can render it directly; both modes set `X-Content-Type-Options: nosniff`.
+#[allow(dead_code)] // wired into the dispatcher in the next commit
+pub(super) fn session_body<S>(
+    runtime: &Arc<ProxyRuntime<S>>,
+    path: &str,
+    query: &str,
+) -> Response<ProxyBody>
+where
+    S: SessionStore + 'static,
+{
+    let id = extract_id_from_body_path(path);
+    let dir = query_param(query, "dir").unwrap_or_default();
+    let inline = query_param(query, "inline").as_deref() == Some("1");
+
+    let Some(session) = runtime.get_session(id) else {
+        return super::plain(StatusCode::NOT_FOUND, "session not found");
+    };
+
+    let preview = match dir.as_str() {
+        "req" => &session.request_body_preview,
+        "resp" => &session.response_body_preview,
+        _ => {
+            return super::plain(
+                StatusCode::BAD_REQUEST,
+                "dir query parameter must be 'req' or 'resp'",
+            );
+        }
+    };
+    if preview.size == 0 {
+        return super::plain(StatusCode::NOT_FOUND, "no body for this direction");
+    }
+
+    let bytes = decode_preview_bytes(preview);
+    let (content_type, disposition) = if inline {
+        let mime = effective_mime(&session, dir.as_str())
+            .unwrap_or_else(|| "application/octet-stream".to_string());
+        (mime, format!("inline; filename=\"{id}-{dir}.bin\""))
+    } else {
+        (
+            "application/octet-stream".to_string(),
+            format!("attachment; filename=\"{id}-{dir}.bin\""),
+        )
+    };
+
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(CONTENT_TYPE, content_type)
+        .header(CONTENT_DISPOSITION, disposition)
+        .header("X-Content-Type-Options", "nosniff")
+        .body(Full::new(Bytes::from(bytes)))
+        .unwrap_or_else(|err| super::error_response(err.into()))
+}
+
+/// Strip the `/__easy_charles_api/sessions/` prefix and `/body` suffix.
+fn extract_id_from_body_path(path: &str) -> &str {
+    path.trim_start_matches("/__easy_charles_api/sessions/")
+        .trim_end_matches("/body")
+}
+
+/// Pick the `Content-Type` for inline preview from the original request /
+/// response headers. None when no Content-Type was captured.
+fn effective_mime(session: &easy_charles_core::model::Session, dir: &str) -> Option<String> {
+    let headers = if dir == "req" {
+        &session.request_headers
+    } else {
+        &session.response_headers
+    };
+    easy_charles_core::model::parse_content_type(headers)
+}
+
+/// `BodyPreview.text` carries either UTF-8 text (when `is_binary=false`) or
+/// a lowercase hex dump (when `is_binary=true`). Reverse both into raw bytes.
+fn decode_preview_bytes(preview: &easy_charles_core::model::BodyPreview) -> Vec<u8> {
+    if !preview.is_binary {
+        return preview.text.as_bytes().to_vec();
+    }
+    let hex = preview.text.as_bytes();
+    let mut out = Vec::with_capacity(hex.len() / 2);
+    let mut i = 0;
+    while i + 1 < hex.len() {
+        let hi = hex_nibble(hex[i]);
+        let lo = hex_nibble(hex[i + 1]);
+        match (hi, lo) {
+            (Some(h), Some(l)) => out.push((h << 4) | l),
+            _ => break,
+        }
+        i += 2;
+    }
+    out
+}
+
+fn hex_nibble(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
 pub(super) fn export<S>(runtime: &Arc<ProxyRuntime<S>>, query: &str) -> Result<Response<ProxyBody>>
 where
     S: SessionStore + 'static,
@@ -467,6 +573,131 @@ mod tests {
         let parsed: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert!(parsed["devices"].is_array());
         assert_eq!(parsed["devices"].as_array().unwrap().len(), 0);
+    }
+
+    #[tokio::test]
+    async fn session_body_returns_octet_stream_by_default() {
+        use crate::runtime::test_helpers::{mk_session, test_runtime};
+        use http_body_util::BodyExt;
+        use std::sync::Arc;
+
+        let test = test_runtime();
+        let runtime = Arc::new(test.runtime);
+        let mut session = mk_session("abc");
+        session.response_headers = vec![easy_charles_core::model::Header {
+            name: "Content-Type".to_string(),
+            value: "image/png".to_string(),
+        }];
+        session.response_body_preview.size = 4;
+        session.response_body_preview.is_binary = false;
+        session.response_body_preview.text = "PNG!".to_string();
+        runtime.store.insert(session);
+
+        let response = session_body(&runtime, "/__easy_charles_api/sessions/abc/body", "dir=resp");
+        assert_eq!(response.status(), StatusCode::OK);
+
+        let ct = response.headers().get(CONTENT_TYPE).unwrap().to_str().unwrap();
+        assert_eq!(ct, "application/octet-stream", "default must be octet-stream");
+        let nosniff = response.headers().get("X-Content-Type-Options").unwrap().to_str().unwrap();
+        assert_eq!(nosniff, "nosniff");
+        let disp = response.headers().get(CONTENT_DISPOSITION).unwrap().to_str().unwrap();
+        assert!(disp.starts_with("attachment"), "default must be attachment, got {disp}");
+
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(&bytes[..], b"PNG!");
+    }
+
+    #[tokio::test]
+    async fn session_body_inline_keeps_mime_with_nosniff() {
+        use crate::runtime::test_helpers::{mk_session, test_runtime};
+        use http_body_util::BodyExt;
+        use std::sync::Arc;
+
+        let test = test_runtime();
+        let runtime = Arc::new(test.runtime);
+        let mut session = mk_session("img1");
+        session.response_headers = vec![easy_charles_core::model::Header {
+            name: "Content-Type".to_string(),
+            value: "image/png".to_string(),
+        }];
+        session.response_body_preview.size = 3;
+        session.response_body_preview.is_binary = false;
+        session.response_body_preview.text = "abc".to_string();
+        runtime.store.insert(session);
+
+        let response = session_body(
+            &runtime,
+            "/__easy_charles_api/sessions/img1/body",
+            "dir=resp&inline=1",
+        );
+        assert_eq!(response.status(), StatusCode::OK);
+        let ct = response.headers().get(CONTENT_TYPE).unwrap().to_str().unwrap();
+        assert_eq!(ct, "image/png", "inline=1 must keep original mime");
+        let nosniff = response.headers().get("X-Content-Type-Options").unwrap().to_str().unwrap();
+        assert_eq!(nosniff, "nosniff", "nosniff is mandatory in both modes");
+        let disp = response.headers().get(CONTENT_DISPOSITION).unwrap().to_str().unwrap();
+        assert!(disp.starts_with("inline"), "got {disp}");
+
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(&bytes[..], b"abc");
+    }
+
+    #[tokio::test]
+    async fn session_body_404_when_session_missing() {
+        use crate::runtime::test_helpers::test_runtime;
+        use std::sync::Arc;
+
+        let test = test_runtime();
+        let runtime = Arc::new(test.runtime);
+        let response = session_body(&runtime, "/__easy_charles_api/sessions/missing/body", "dir=resp");
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn session_body_404_when_no_body() {
+        use crate::runtime::test_helpers::{mk_session, test_runtime};
+        use std::sync::Arc;
+
+        let test = test_runtime();
+        let runtime = Arc::new(test.runtime);
+        let session = mk_session("empty");
+        runtime.store.insert(session);
+
+        let response = session_body(&runtime, "/__easy_charles_api/sessions/empty/body", "dir=resp");
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn session_body_400_on_invalid_dir() {
+        use crate::runtime::test_helpers::{mk_session, test_runtime};
+        use std::sync::Arc;
+
+        let test = test_runtime();
+        let runtime = Arc::new(test.runtime);
+        runtime.store.insert(mk_session("x"));
+
+        let response = session_body(&runtime, "/__easy_charles_api/sessions/x/body", "dir=banana");
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn session_body_handles_binary_hex_decoding() {
+        use crate::runtime::test_helpers::{mk_session, test_runtime};
+        use http_body_util::BodyExt;
+        use std::sync::Arc;
+
+        let test = test_runtime();
+        let runtime = Arc::new(test.runtime);
+        let mut session = mk_session("bin");
+        session.response_body_preview.size = 4;
+        session.response_body_preview.is_binary = true;
+        session.response_body_preview.text = "deadbeef".to_string();
+        runtime.store.insert(session);
+
+        let response = session_body(&runtime, "/__easy_charles_api/sessions/bin/body", "dir=resp");
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(&bytes[..], &[0xde, 0xad, 0xbe, 0xef]);
     }
 
     #[tokio::test]
