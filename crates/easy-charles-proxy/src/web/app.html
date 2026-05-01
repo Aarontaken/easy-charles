@@ -160,7 +160,7 @@
     .table-pane { background: var(--surface); overflow: auto; }
     .table-row, .table-head {
       display: grid;
-      grid-template-columns: 64px 44px 1fr 110px 50px 56px;
+      grid-template-columns: 20px 64px 50px 40px 1fr 64px 110px 50px 56px;
       gap: 0;
       align-items: center;
       padding: 0 14px;
@@ -175,7 +175,9 @@
     .table-row { padding-top: 5px; padding-bottom: 5px; border-bottom: 1px solid var(--border-soft); cursor: pointer; }
     .table-row:hover { background: var(--surface-2); }
     .table-row[aria-selected="true"] { background: var(--row-active); box-shadow: inset 3px 0 0 var(--row-active-bar); }
-    .table-row .col-method { font-weight: 600; }
+    .col-star { color: var(--accent); }
+    .col-star .ic { width: 12px; height: 12px; }
+    .col-method { font-weight: 600; }
     .col-method[data-m="GET"] { color: var(--ok); }
     .col-method[data-m="POST"] { color: var(--warn); }
     .col-method[data-m="PUT"] { color: var(--info); }
@@ -189,7 +191,7 @@
     .col-status[data-c="3"] { color: var(--info); }
     .col-status[data-c="4"] { color: var(--warn); }
     .col-status[data-c="5"], .col-status[data-c="err"] { color: var(--err); }
-    .col-device, .col-time, .col-dur { color: var(--muted); }
+    .col-device, .col-time, .col-dur, .col-size { color: var(--muted); }
 
     .detail-pane { background: var(--surface-2); overflow: auto; min-width: 0; }
     .detail-empty { padding: 40px 20px; text-align: center; color: var(--muted); }
@@ -259,13 +261,17 @@
     .toast.show { opacity: 1; transform: translateY(0); }
 
     /* Narrow window fallbacks */
-    @media (max-width: 1100px) {
-      .table-row, .table-head { grid-template-columns: 64px 44px 1fr 50px 56px; }
+    @media (max-width: 1280px) {
+      .table-row, .table-head { grid-template-columns: 20px 64px 50px 40px 1fr 64px 50px 56px; }
       .col-device { display: none; }
     }
-    @media (max-width: 900px) {
-      .table-row, .table-head { grid-template-columns: 64px 44px 1fr 50px; }
+    @media (max-width: 1080px) {
+      .table-row, .table-head { grid-template-columns: 20px 64px 50px 40px 1fr 64px 50px; }
       .col-dur { display: none; }
+    }
+    @media (max-width: 900px) {
+      .table-row, .table-head { grid-template-columns: 20px 64px 50px 1fr 50px; }
+      .col-type, .col-size { display: none; }
     }
 
     /* ====== ec-inspect components (added by task 7) ====== */
@@ -351,9 +357,12 @@
     <div class="main" id="main">
       <div class="table-pane" id="table-pane">
         <div class="table-head">
+          <div class="col-star"></div>
           <div class="col-time">时间</div>
           <div class="col-method">方法</div>
+          <div class="col-type">类型</div>
           <div class="col-host">Host / Path</div>
+          <div class="col-size">大小</div>
           <div class="col-device">设备</div>
           <div class="col-status">状态</div>
           <div class="col-dur">耗时</div>
@@ -506,6 +515,7 @@
       activeTab: "overview",
       offChips: new Set(),
       lastSessionsAt: null,
+      starred: new Set(),  // populated by task 19; placeholder so col-star always renders
     };
 
     const STORAGE_KEYS = {
@@ -539,6 +549,35 @@
         .replaceAll("&", "&amp;").replaceAll("<", "&lt;")
         .replaceAll(">", "&gt;").replaceAll('"', "&quot;");
     }
+
+    // ===== type classifier =======================================
+    function classifyType(summary) {
+      const ct = summary.response_content_type ?? '';
+      if (ct.startsWith('image/')) return { code: 'IMG', cls: 'img' };
+      if (ct.startsWith('video/')) return { code: 'VID', cls: 'vid' };
+      if (ct.startsWith('audio/')) return { code: 'AUD', cls: 'aud' };
+      if (ct.startsWith('font/') || ct.startsWith('application/font')) return { code: 'FNT', cls: 'fnt' };
+      if (ct === 'application/json' || ct.endsWith('+json')) return { code: 'API', cls: 'api' };
+      if (ct === 'application/x-www-form-urlencoded') return { code: 'API', cls: 'api' };
+      if (ct === 'text/html') return { code: 'HTM', cls: 'htm' };
+      if (ct === 'text/css') return { code: 'CSS', cls: 'css' };
+      if (ct === 'application/javascript' || ct === 'text/javascript') return { code: 'JS', cls: 'js' };
+      const p = (summary.path ?? '').toLowerCase();
+      if (/\.(png|jpe?g|webp|svg|gif|ico|avif)(\?|$)/.test(p)) return { code: 'IMG', cls: 'img' };
+      if (/\.(js|mjs)(\?|$)/.test(p)) return { code: 'JS', cls: 'js' };
+      if (/\.css(\?|$)/.test(p)) return { code: 'CSS', cls: 'css' };
+      if (/\.(woff2?|ttf|otf|eot)(\?|$)/.test(p)) return { code: 'FNT', cls: 'fnt' };
+      return { code: 'OTH', cls: 'oth' };
+    }
+
+    function fmtBytes(bytes) {
+      if (typeof bytes !== 'number' || bytes < 0) return '-';
+      if (bytes < 1024) return `${bytes} B`;
+      if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+      if (bytes < 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+      return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`;
+    }
+    // ===== end classifier ========================================
 
     function ipFromAddr(addr) {
       if (!addr) return "";
@@ -860,11 +899,17 @@
         const sb = statusBucket(s);
         const mb = methodBucket(s.method);
         const status = s.error ? "ERR" : (s.status_code ?? "—");
+        const t = classifyType(s);
+        const size = fmtBytes(s.response_body_size);
+        const isStarred = state.starred?.has(s.id);
         return `
           <div class="table-row" data-id="${escapeHtml(s.id)}" aria-selected="${s.id === state.selectedId}">
+            <div class="col-star">${isStarred ? '<svg class="ic"><use href="#ic-star-fill"/></svg>' : ''}</div>
             <div class="col-time">${escapeHtml(fmtTime(s.started_at))}</div>
             <div class="col-method" data-m="${mb}">${escapeHtml(s.method)}</div>
+            <div class="col-type"><span class="type-badge ${t.cls}">${t.code}</span></div>
             <div class="col-host"><b>${escapeHtml(s.host)}</b><span class="path"> ${escapeHtml(s.path)}</span></div>
+            <div class="col-size">${escapeHtml(size)}</div>
             <div class="col-device">${escapeHtml(primary || ip)}</div>
             <div class="col-status" data-c="${sb}">${escapeHtml(String(status))}</div>
             <div class="col-dur">${escapeHtml(fmtDur(s.duration_ms))}</div>
