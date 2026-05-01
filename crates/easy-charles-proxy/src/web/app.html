@@ -452,6 +452,27 @@
     .type-chip:hover { color: var(--text); }
     .type-chip[data-on="true"] { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
     /* ====== end task 16 ====== */
+
+    /* ====== drawer (task 17) ====== */
+    .ec-drawer {
+      position: fixed; top: 0; right: 0; bottom: 0; width: 380px;
+      background: var(--surface); border-left: 1px solid var(--border);
+      box-shadow: -4px 0 16px rgba(0,0,0,0.06);
+      transform: translateX(100%);
+      transition: transform var(--ec-dur-base) var(--ec-ease);
+      z-index: 200; display: flex; flex-direction: column;
+    }
+    .ec-drawer[data-open="true"] { transform: translateX(0); }
+    .ec-drawer-head { display: flex; align-items: center; gap: var(--ec-sp-2); padding: var(--ec-sp-3) var(--ec-sp-4); border-bottom: 1px solid var(--border); }
+    .ec-drawer-head strong { flex: 1; font-size: 14px; }
+    .ec-drawer-body { padding: var(--ec-sp-4); overflow-y: auto; display: flex; flex-direction: column; gap: var(--ec-sp-3); font-size: 13px; }
+    .ec-drawer-body label { display: flex; flex-direction: column; gap: 4px; color: var(--muted); }
+    .ec-drawer-body input[type="number"], .ec-drawer-body select {
+      height: 28px; padding: 0 8px; border: 1px solid var(--border); border-radius: 6px;
+      background: var(--surface); color: var(--text); font: inherit;
+    }
+    .ec-drawer-body span { display: flex; gap: 12px; flex-wrap: wrap; color: var(--text); }
+    /* ====== end task 17 ====== */
   </style>
 </head>
 <body>
@@ -519,6 +540,38 @@
   <div class="toast" id="toast"></div>
   <div class="ec-popover" id="ctx-menu" role="menu"></div>
   <div class="ec-popover" id="row-more-menu" role="menu"></div>
+
+  <aside class="ec-drawer" id="adv-filter-drawer">
+    <div class="ec-drawer-head">
+      <strong>高级过滤</strong>
+      <button class="ec-btn" data-act="reset" type="button">重置</button>
+      <button class="ec-btn" data-act="close" type="button"><svg class="ic"><use href="#ic-x"/></svg></button>
+    </div>
+    <div class="ec-drawer-body">
+      <label>耗时 ≥ <input id="adv-min-dur" type="number" min="0" step="50" placeholder="ms"></label>
+      <label>响应大小 ≥ <input id="adv-min-size" type="number" min="0" step="1" placeholder="KB"></label>
+      <label>状态码区间
+        <span><label><input type="checkbox" data-class="2"> 2xx</label>
+              <label><input type="checkbox" data-class="3"> 3xx</label>
+              <label><input type="checkbox" data-class="4"> 4xx</label>
+              <label><input type="checkbox" data-class="5"> 5xx</label></span>
+      </label>
+      <label>方法
+        <span><label><input type="checkbox" data-method="GET"> GET</label>
+              <label><input type="checkbox" data-method="POST"> POST</label>
+              <label><input type="checkbox" data-method="PUT"> PUT</label>
+              <label><input type="checkbox" data-method="DELETE"> DELETE</label></span>
+      </label>
+      <label>时间窗口
+        <select id="adv-window">
+          <option value="">不限</option>
+          <option value="1">最近 1 分钟</option>
+          <option value="5">最近 5 分钟</option>
+          <option value="30">最近 30 分钟</option>
+        </select>
+      </label>
+    </div>
+  </aside>
 
   <script>
     const APP_BASE = "{{APP_BASE}}";
@@ -647,6 +700,7 @@
       else next.add(a.value);
       return { ...s, typeFilter: next };
     }, { persist: ['typeFilter'] });
+    defineReducer('view/setAdvFilter', (s, a) => ({ ...s, advFilter: a.value }), { persist: ['advFilter'] });
     // ===== end generic reducers ==================================
 
     const state = {
@@ -1331,6 +1385,15 @@
                         || ct === 'application/javascript' || ct === 'text/javascript';
           if (types.size === 1 && isKnown) return false;
         }
+        const adv = state.advFilter ?? getState().advFilter ?? {};
+        if (adv.statusClasses?.length > 1) {
+          const code = s.status_code;
+          const cls = code != null ? String(Math.floor(code / 100)) : null;
+          if (!adv.statusClasses.includes(cls)) return false;
+        }
+        if (adv.methods?.length > 1) {
+          if (!adv.methods.includes(s.method)) return false;
+        }
         if (seg === "err") {
           const isErr = !!s.error || (typeof s.status_code === "number" && s.status_code >= 400);
           if (!isErr) return false;
@@ -1950,6 +2013,17 @@
       if (parsed.hasOr) {
         if (!parseSearch._warnedOr) { showToast('OR 暂未支持，已退化为 AND'); parseSearch._warnedOr = true; }
       }
+      const f = getState().advFilter ?? {};
+      if (f.minDurationMs)  parts.push(`min_duration_ms=${f.minDurationMs}`);
+      if (f.minSizeKb)      parts.push(`min_size=${f.minSizeKb * 1024}`);
+      if (f.windowMinutes) {
+        const since = new Date(Date.now() - f.windowMinutes * 60000).toISOString();
+        parts.push(`since=${encodeURIComponent(since)}`);
+      }
+      if (f.statusClasses?.length === 1) {
+        parts.push(`status_class=${f.statusClasses[0]}`);
+      }
+      if (f.methods?.length === 1) parts.push(`method=${encodeURIComponent(f.methods[0])}`);
       return parts.join('&');
     }
     async function fetchSessions() {
@@ -2011,6 +2085,47 @@
       }
     }
     // ===== end type chips =========================================
+
+    // ===== adv filter drawer (task 17) ===========================
+    const advDrawer = document.getElementById('adv-filter-drawer');
+    document.getElementById('adv-filter-btn').addEventListener('click', () => {
+      advDrawer.dataset.open = advDrawer.dataset.open === 'true' ? 'false' : 'true';
+      if (advDrawer.dataset.open === 'true') hydrateAdvForm();
+    });
+    advDrawer.querySelector('[data-act="close"]').addEventListener('click', () => advDrawer.dataset.open = 'false');
+    advDrawer.querySelector('[data-act="reset"]').addEventListener('click', () => {
+      dispatch({ type: 'view/setAdvFilter', value: {} });
+      hydrateAdvForm();
+      fetchSessions();
+    });
+    document.getElementById('adv-min-dur').addEventListener('input', commitAdv);
+    document.getElementById('adv-min-size').addEventListener('input', commitAdv);
+    document.getElementById('adv-window').addEventListener('change', commitAdv);
+    advDrawer.querySelectorAll('input[type="checkbox"]').forEach(cb => cb.addEventListener('change', commitAdv));
+
+    function hydrateAdvForm() {
+      const f = getState().advFilter ?? {};
+      document.getElementById('adv-min-dur').value = f.minDurationMs ?? '';
+      document.getElementById('adv-min-size').value = f.minSizeKb ?? '';
+      document.getElementById('adv-window').value = f.windowMinutes ?? '';
+      advDrawer.querySelectorAll('input[data-class]').forEach(cb => { cb.checked = (f.statusClasses ?? []).includes(cb.dataset.class); });
+      advDrawer.querySelectorAll('input[data-method]').forEach(cb => { cb.checked = (f.methods ?? []).includes(cb.dataset.method); });
+    }
+
+    function commitAdv() {
+      const f = {
+        minDurationMs: numOrNull(document.getElementById('adv-min-dur').value),
+        minSizeKb: numOrNull(document.getElementById('adv-min-size').value),
+        windowMinutes: numOrNull(document.getElementById('adv-window').value),
+        statusClasses: [...advDrawer.querySelectorAll('input[data-class]:checked')].map(cb => cb.dataset.class),
+        methods: [...advDrawer.querySelectorAll('input[data-method]:checked')].map(cb => cb.dataset.method),
+      };
+      dispatch({ type: 'view/setAdvFilter', value: f });
+      fetchSessions();
+    }
+
+    function numOrNull(v) { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : null; }
+    // ===== end adv filter ========================================
 
     // ---------- init ----------
     initTheme();
