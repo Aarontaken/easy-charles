@@ -204,6 +204,38 @@ mod tests {
     }
 
     #[test]
+    fn summary_carries_response_content_type_lowered_and_stripped() {
+        use crate::model::Header;
+        let store = MemorySessionStore::new(10);
+        let mut session = session_with("1", "GET", "api.example.com", "/users", Some(200));
+        session.response_headers = vec![Header {
+            name: "Content-Type".to_string(),
+            value: "Application/JSON; charset=UTF-8".to_string(),
+        }];
+        session.response_body_preview.size = 1234;
+        store.insert(session);
+
+        let summaries = store.list();
+        assert_eq!(summaries.len(), 1);
+        assert_eq!(
+            summaries[0].response_content_type.as_deref(),
+            Some("application/json"),
+            "should be lowercased and have ;charset= stripped"
+        );
+        assert_eq!(summaries[0].response_body_size, Some(1234));
+    }
+
+    #[test]
+    fn summary_response_content_type_is_none_when_header_missing() {
+        let store = MemorySessionStore::new(10);
+        let session = session_with("2", "GET", "h", "/", Some(204));
+        store.insert(session);
+        let summaries = store.list();
+        assert!(summaries[0].response_content_type.is_none());
+        assert_eq!(summaries[0].response_body_size, Some(0));
+    }
+
+    #[test]
     fn list_filtered_applies_client_ips() {
         let store = MemorySessionStore::new(10);
         let mut s1 = session_with("1", "GET", "api.example.com", "/a", Some(200));

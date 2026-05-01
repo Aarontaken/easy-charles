@@ -13,6 +13,12 @@ pub struct SessionSummary {
     pub duration_ms: Option<u128>,
     pub error: Option<String>,
     pub client_addr: String,
+    /// Lowercased `type/subtype` (with `;charset=...` etc. stripped), from the response `Content-Type`.
+    /// `None` means the response had no Content-Type header.
+    pub response_content_type: Option<String>,
+    /// Raw byte size of the response body (i.e. `response_body_preview.size`,
+    /// preserved even if the preview itself was truncated).
+    pub response_body_size: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -63,6 +69,8 @@ impl Session {
             duration_ms: self.duration_ms,
             error: self.error.clone(),
             client_addr: self.client_addr.clone(),
+            response_content_type: parse_content_type(&self.response_headers),
+            response_body_size: Some(self.response_body_preview.size as u64),
         }
     }
 }
@@ -138,4 +146,21 @@ pub enum ProxyStatus {
 pub struct CaptureEvent {
     pub session_id: String,
     pub status: ProxyStatus,
+}
+
+/// Extract the `type/subtype` form of the response `Content-Type` from a headers list,
+/// stripping any `; charset=...` / `; boundary=...` parameters and lowercasing.
+/// Returns `None` if no Content-Type header is present.
+pub fn parse_content_type(headers: &[Header]) -> Option<String> {
+    for h in headers {
+        if h.name.eq_ignore_ascii_case("content-type") {
+            let raw = h.value.split(';').next().unwrap_or(h.value.as_str());
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return None;
+            }
+            return Some(trimmed.to_ascii_lowercase());
+        }
+    }
+    None
 }
