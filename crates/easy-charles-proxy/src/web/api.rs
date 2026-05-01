@@ -199,6 +199,7 @@ fn parse_session_filter(query: &str) -> SessionFilter {
         status_code: query_param(query, "status").and_then(|value| value.parse().ok()),
         path_contains: query_param(query, "path"),
         client_ips: query_param_all(query, "device"),
+        ..Default::default()
     }
 }
 

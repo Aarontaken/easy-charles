@@ -77,17 +77,26 @@ impl Session {
 
 /// Server-side filter applied when listing sessions.
 ///
-/// All fields are optional and combine with logical AND. Strings match
-/// case-insensitively as substrings; `status_code` matches exactly;
-/// `client_ips` empty == no device filter, otherwise OR over the listed
-/// IPs (matched against the IP portion of `Session::client_addr`).
+/// All fields are optional, combined with AND. String matches are case-insensitive
+/// substring; `status_code` is exact; `status_class` matches the whole class (2/3/4/5);
+/// `client_ips` empty == no device filter, otherwise OR by IP;
+/// `mime_prefixes` empty == no mime filter, otherwise prefix OR match against
+/// `SessionSummary::response_content_type`;
+/// `since` / `until` are RFC3339 strings, compared by lexicographic order
+/// (RFC3339 lex order == temporal order).
 #[derive(Debug, Clone, Default)]
 pub struct SessionFilter {
     pub host: Option<String>,
     pub method: Option<String>,
     pub status_code: Option<u16>,
+    pub status_class: Option<u8>,
     pub path_contains: Option<String>,
     pub client_ips: Vec<String>,
+    pub mime_prefixes: Vec<String>,
+    pub min_duration_ms: Option<u128>,
+    pub min_response_size: Option<u64>,
+    pub since: Option<String>,
+    pub until: Option<String>,
 }
 
 impl SessionFilter {
@@ -95,8 +104,14 @@ impl SessionFilter {
         self.host.is_none()
             && self.method.is_none()
             && self.status_code.is_none()
+            && self.status_class.is_none()
             && self.path_contains.is_none()
             && self.client_ips.is_empty()
+            && self.mime_prefixes.is_empty()
+            && self.min_duration_ms.is_none()
+            && self.min_response_size.is_none()
+            && self.since.is_none()
+            && self.until.is_none()
     }
 
     pub fn matches(&self, session: &Session) -> bool {
@@ -115,6 +130,12 @@ impl SessionFilter {
                 return false;
             }
         }
+        if let Some(class) = self.status_class {
+            match session.status_code {
+                Some(code) if (code / 100) as u8 == class => {}
+                _ => return false,
+            }
+        }
         if let Some(ref path) = self.path_contains {
             if !session.path.to_lowercase().contains(&path.to_lowercase()) {
                 return false;
@@ -127,6 +148,33 @@ impl SessionFilter {
                 .map(|(host, _port)| host)
                 .unwrap_or(session.client_addr.as_str());
             if !self.client_ips.iter().any(|ip| ip == session_ip) {
+                return false;
+            }
+        }
+        if !self.mime_prefixes.is_empty() {
+            let mime = parse_content_type(&session.response_headers);
+            let Some(mime) = mime else { return false };
+            if !self.mime_prefixes.iter().any(|p| mime.starts_with(p)) {
+                return false;
+            }
+        }
+        if let Some(min_dur) = self.min_duration_ms {
+            if session.duration_ms.unwrap_or(0) < min_dur {
+                return false;
+            }
+        }
+        if let Some(min_size) = self.min_response_size {
+            if (session.response_body_preview.size as u64) < min_size {
+                return false;
+            }
+        }
+        if let Some(ref since) = self.since {
+            if session.started_at.as_str() < since.as_str() {
+                return false;
+            }
+        }
+        if let Some(ref until) = self.until {
+            if session.started_at.as_str() > until.as_str() {
                 return false;
             }
         }

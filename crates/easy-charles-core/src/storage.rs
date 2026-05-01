@@ -187,6 +187,7 @@ mod tests {
             status_code: Some(200),
             path_contains: None,
             client_ips: vec![],
+            ..Default::default()
         });
         assert_eq!(combined.len(), 2);
     }
@@ -272,5 +273,108 @@ mod tests {
         assert!(store.get("1").is_none());
 
         assert_eq!(store.clear(), 0);
+    }
+
+    fn session_with_mime_dur_size(
+        id: &str,
+        mime: Option<&str>,
+        duration_ms: Option<u128>,
+        body_size: usize,
+        started_at: &str,
+    ) -> Session {
+        use crate::model::Header;
+        let mut s = session_with(id, "GET", "api.example.com", "/x", Some(200));
+        s.duration_ms = duration_ms;
+        s.response_body_preview.size = body_size;
+        if let Some(m) = mime {
+            s.response_headers = vec![Header {
+                name: "Content-Type".to_string(),
+                value: m.to_string(),
+            }];
+        }
+        s.started_at = started_at.to_string();
+        s
+    }
+
+    #[test]
+    fn list_filtered_applies_mime_prefixes() {
+        let store = MemorySessionStore::new(10);
+        store.insert(session_with_mime_dur_size("1", Some("application/json"), Some(10), 100, "2026-04-30T10:00:00Z"));
+        store.insert(session_with_mime_dur_size("2", Some("image/png"),       Some(20), 200, "2026-04-30T10:00:01Z"));
+        store.insert(session_with_mime_dur_size("3", Some("text/html"),       Some(30), 300, "2026-04-30T10:00:02Z"));
+
+        let json_only = store.list_filtered(&SessionFilter {
+            mime_prefixes: vec!["application/json".to_string()],
+            ..Default::default()
+        });
+        assert_eq!(json_only.len(), 1);
+        assert_eq!(json_only[0].id, "1");
+
+        let img_or_html = store.list_filtered(&SessionFilter {
+            mime_prefixes: vec!["image/".to_string(), "text/html".to_string()],
+            ..Default::default()
+        });
+        let ids: Vec<_> = img_or_html.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, vec!["3", "2"]);
+    }
+
+    #[test]
+    fn list_filtered_applies_min_duration_and_size() {
+        let store = MemorySessionStore::new(10);
+        store.insert(session_with_mime_dur_size("1", None, Some(50),  100,    "2026-04-30T10:00:00Z"));
+        store.insert(session_with_mime_dur_size("2", None, Some(500), 1000,   "2026-04-30T10:00:01Z"));
+        store.insert(session_with_mime_dur_size("3", None, Some(900), 100000, "2026-04-30T10:00:02Z"));
+
+        let slow = store.list_filtered(&SessionFilter {
+            min_duration_ms: Some(500),
+            ..Default::default()
+        });
+        let ids: Vec<_> = slow.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, vec!["3", "2"]);
+
+        let big = store.list_filtered(&SessionFilter {
+            min_response_size: Some(10_000),
+            ..Default::default()
+        });
+        assert_eq!(big.len(), 1);
+        assert_eq!(big[0].id, "3");
+    }
+
+    #[test]
+    fn list_filtered_applies_since_until_lex_compare() {
+        let store = MemorySessionStore::new(10);
+        store.insert(session_with_mime_dur_size("1", None, Some(10), 0, "2026-04-30T10:00:00Z"));
+        store.insert(session_with_mime_dur_size("2", None, Some(10), 0, "2026-04-30T10:05:00Z"));
+        store.insert(session_with_mime_dur_size("3", None, Some(10), 0, "2026-04-30T10:10:00Z"));
+
+        let mid = store.list_filtered(&SessionFilter {
+            since: Some("2026-04-30T10:03:00Z".to_string()),
+            until: Some("2026-04-30T10:08:00Z".to_string()),
+            ..Default::default()
+        });
+        assert_eq!(mid.len(), 1);
+        assert_eq!(mid[0].id, "2");
+    }
+
+    #[test]
+    fn list_filtered_applies_status_class() {
+        let store = MemorySessionStore::new(10);
+        store.insert(session_with("1", "GET", "h", "/", Some(200)));
+        store.insert(session_with("2", "GET", "h", "/", Some(404)));
+        store.insert(session_with("3", "GET", "h", "/", Some(503)));
+
+        let server_err = store.list_filtered(&SessionFilter {
+            status_class: Some(5),
+            ..Default::default()
+        });
+        let ids: Vec<_> = server_err.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, vec!["3"]);
+
+        let client_err = store.list_filtered(&SessionFilter {
+            status_class: Some(4),
+            ..Default::default()
+        });
+        let ids: Vec<_> = client_err.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, vec!["2"]);
     }
 }
