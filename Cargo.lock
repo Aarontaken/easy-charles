@@ -394,6 +394,7 @@ dependencies = [
  "qrcode",
  "rcgen",
  "rustls",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",
