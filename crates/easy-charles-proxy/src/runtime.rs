@@ -193,6 +193,11 @@ where
 
     /// Subscribe to the runtime's broadcast bus. Used by the SSE handler
     /// to fan events out to a connected WebUI client.
+    ///
+    /// Per `EventBus::subscribe`, the returned receiver only observes
+    /// events published *after* this call — the SSE handler relies on
+    /// this by subscribing **before** building the initial `snapshot`
+    /// frame, so no event is dropped during snapshot construction.
     pub fn event_subscriber(&self) -> tokio::sync::broadcast::Receiver<crate::events::ProxyEvent> {
         self.events.subscribe()
     }
