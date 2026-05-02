@@ -87,10 +87,7 @@ where
                 // frontend sees and echoes back via `?device=` matches the host
                 // portion that the server's filter extracts from a bracketed
                 // SocketAddr like `[::1]:54321`. IPv4 stays unbracketed.
-                "ip": match rec.ip.parse::<std::net::IpAddr>() {
-                    Ok(std::net::IpAddr::V6(_)) => format!("[{}]", rec.ip),
-                    _ => rec.ip.clone(),
-                },
+                "ip": crate::util::bracket_ipv6_for_wire(&rec.ip),
                 "first_seen_unix": rec.first_seen_unix,
                 "last_seen_unix": rec.last_seen_unix,
                 "request_count": rec.request_count,

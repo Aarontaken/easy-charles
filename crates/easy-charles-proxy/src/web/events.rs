@@ -32,8 +32,10 @@ use serde_json::json;
 use tokio_stream::wrappers::{BroadcastStream, IntervalStream};
 use tokio_stream::StreamExt;
 
+use crate::clients::ClientRecord;
 use crate::events::ProxyEvent;
 use crate::runtime::ProxyRuntime;
+use crate::util::bracket_ipv6_for_wire;
 use crate::ProxyBody;
 
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(30);
@@ -98,7 +100,11 @@ where
     S: SessionStore + 'static,
 {
     let sessions = runtime.list_sessions();
-    let devices = runtime.current_devices();
+    let devices: Vec<_> = runtime
+        .current_devices()
+        .iter()
+        .map(device_record_to_wire_json)
+        .collect();
     serde_json::to_string(&json!({
         "sessions": sessions,
         "devices": devices,
@@ -115,10 +121,25 @@ fn encode_proxy_event(event: &ProxyEvent) -> Bytes {
         ProxyEvent::SessionsCleared => ("sessions-cleared", "{}".to_string()),
         ProxyEvent::DeviceUpdated(record) => (
             "device-updated",
-            serde_json::to_string(record).unwrap_or_else(|_| "{}".into()),
+            serde_json::to_string(&device_record_to_wire_json(record))
+                .unwrap_or_else(|_| "{}".into()),
         ),
     };
     encode_event(name, &payload)
+}
+
+/// Build the on-the-wire JSON shape for a `ClientRecord`, applying the
+/// same IPv6 bracketing as `web/api::devices` so SSE consumers and
+/// REST consumers see identical device identity strings. Centralizing
+/// the shape here avoids drift between the two transports.
+fn device_record_to_wire_json(record: &ClientRecord) -> serde_json::Value {
+    json!({
+        "ip": bracket_ipv6_for_wire(&record.ip),
+        "first_seen_unix": record.first_seen_unix,
+        "last_seen_unix": record.last_seen_unix,
+        "request_count": record.request_count,
+        "cert_downloaded": record.cert_downloaded,
+    })
 }
 
 /// SSE-encode a single named event. The payload may contain newlines —

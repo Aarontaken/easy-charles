@@ -824,6 +824,8 @@
       offChips: new Set(),
       lastSessionsAt: null,
       starred: new Set(),  // populated by task 19; placeholder so col-star always renders
+      eventConn: null,        // EventSource instance
+      eventStatus: "init",    // 'init' | 'open' | 'reconnecting' | 'fallback'
     };
 
     const STORAGE_KEYS = {
@@ -2258,6 +2260,7 @@
       if (!state.paused) {
         fetchSessions();
         fetchDevices();
+        if (state.eventStatus !== 'open') connectEvents();
       }
     });
 
@@ -2266,11 +2269,20 @@
       if (state.paused) {
         const since = state.lastSessionsAt ? new Date(state.lastSessionsAt).toLocaleTimeString("zh-CN", { hour12: false }) : "-";
         els.pollStatus.textContent = `已捕获 ${total} · 暂停于 ${since}`;
-      } else if (state.lastSessionsAt) {
-        const ago = Math.max(0, Math.floor((Date.now() - state.lastSessionsAt) / 1000));
-        els.pollStatus.textContent = `已捕获 ${total} · ${ago}s 前更新`;
-      } else {
-        els.pollStatus.textContent = `已捕获 ${total} · 等待中`;
+        return;
+      }
+      switch (state.eventStatus) {
+        case 'open':
+          els.pollStatus.textContent = `已捕获 ${total} · 实时`;
+          break;
+        case 'reconnecting':
+          els.pollStatus.textContent = `已捕获 ${total} · 重连中…`;
+          break;
+        case 'fallback':
+          els.pollStatus.textContent = `已捕获 ${total} · 兼容轮询`;
+          break;
+        default:
+          els.pollStatus.textContent = `已捕获 ${total} · 等待中`;
       }
     }
     setInterval(updatePollStatus, 1000);
@@ -2319,6 +2331,93 @@
       if (f.methods?.length === 1) parts.push(`method=${encodeURIComponent(f.methods[0])}`);
       return parts.join('&');
     }
+
+    /**
+     * Mirror of buildSessionsQuery's predicate side: given a SessionSummary
+     * and the same view state, return whether the server-side filter would
+     * have included this session. Used when pushing a fresh session via
+     * SSE — we don't want to bypass the server-side filter just because
+     * we're now real-time.
+     *
+     * Note: parseSearch returns arrays per field; buildQueryFromSearch only
+     * forwards `parsed.<field>[0]` to the server, so we mirror that exactly.
+     */
+    function matchesServerFilter(s) {
+      const types = [...(getState().typeFilter ?? new Set())];
+      const ct = s.response_content_type ?? '';
+      const TYPE_TO_MIMES = {
+        api:   ['application/json', 'application/x-www-form-urlencoded'],
+        html:  ['text/html'],
+        js:    ['application/javascript', 'text/javascript'],
+        css:   ['text/css'],
+        img:   ['image/'],
+        font:  ['font/', 'application/font-'],
+        media: ['video/', 'audio/'],
+        other: [],
+      };
+
+      const explicitTypes = types.filter(t => t !== 'other' && (TYPE_TO_MIMES[t] || []).length);
+      if (explicitTypes.length > 0) {
+        const accept = explicitTypes.some(t =>
+          (TYPE_TO_MIMES[t] || []).some(prefix => ct.startsWith(prefix))
+        );
+        if (!accept) return false;
+      }
+
+      const ips = state.devices.filter(d => !state.offChips.has(d.ip)).map(d => d.ip);
+      if (ips.length && ips.length !== state.devices.length) {
+        const ip = ipFromAddr(s.client_addr);
+        if (!ips.includes(ip)) return false;
+      }
+
+      const parsed = parseSearch(state.search);
+      if (parsed.host.length) {
+        const needle = parsed.host[0].toLowerCase();
+        if (!(s.host ?? '').toLowerCase().includes(needle)) return false;
+      }
+      if (parsed.method.length) {
+        if ((s.method ?? '').toUpperCase() !== parsed.method[0].toUpperCase()) return false;
+      }
+      if (parsed.status.length) {
+        const want = parseInt(parsed.status[0], 10);
+        if (!Number.isNaN(want) && s.status_code !== want) return false;
+      }
+      if (parsed.status_class.length) {
+        const cls = s.status_code != null ? Math.floor(s.status_code / 100) : null;
+        if (String(cls) !== parsed.status_class[0]) return false;
+      }
+      if (parsed.path.length) {
+        const needle = parsed.path[0].toLowerCase();
+        if (!(s.path ?? '').toLowerCase().includes(needle)) return false;
+      }
+      if (parsed.mime.length) {
+        const raw = parsed.mime[0].toLowerCase();
+        const prefixes = MIME_ALIAS[raw] || [raw];
+        if (!prefixes.some(p => ct.startsWith(p))) return false;
+      }
+      if (parsed.device.length) {
+        const ip = ipFromAddr(s.client_addr);
+        if (!parsed.device.includes(ip)) return false;
+      }
+
+      const f = getState().advFilter ?? {};
+      if (f.minDurationMs && (s.duration_ms ?? 0) < f.minDurationMs) return false;
+      if (f.minSizeKb && (s.response_body_size ?? 0) < f.minSizeKb * 1024) return false;
+      if (f.windowMinutes) {
+        const cutoff = Date.now() - f.windowMinutes * 60000;
+        const t = Date.parse(s.started_at);
+        if (!isNaN(t) && t < cutoff) return false;
+      }
+      if (f.statusClasses?.length === 1) {
+        const cls = s.status_code != null ? Math.floor(s.status_code / 100) : null;
+        if (String(cls) !== f.statusClasses[0]) return false;
+      }
+      if (f.methods?.length === 1) {
+        if ((s.method ?? '').toUpperCase() !== f.methods[0].toUpperCase()) return false;
+      }
+      return true;
+    }
+
     async function fetchSessions() {
       if (state.paused) return;
       try {
@@ -2357,6 +2456,112 @@
         state.status = await r.json();
         if (state.heroOpen !== false && shouldShowHero()) renderHero();
       } catch {}
+    }
+
+    // ---------- SSE subscription ----------
+    function connectEvents() {
+      // Once we've fallen back to polling, stay there for the page
+      // lifetime. EventSource availability doesn't change at runtime
+      // and re-entering this function (via pause→resume) would stack
+      // additional setIntervals on top of the existing fallback loop.
+      if (state.eventStatus === 'fallback') return;
+      if (state.eventConn) {
+        try { state.eventConn.close(); } catch {}
+        state.eventConn = null;
+      }
+      if (typeof EventSource !== 'function') {
+        state.eventStatus = 'fallback';
+        startFallbackPolling();
+        updatePollStatus();
+        return;
+      }
+      const es = new EventSource('/__easy_charles_api/events');
+      state.eventConn = es;
+
+      es.addEventListener('snapshot', (ev) => {
+        state.eventStatus = 'open';
+        // Honor pause: a snapshot frame on reconnect would otherwise
+        // overwrite the frozen view.
+        if (state.paused) { updatePollStatus(); return; }
+        try {
+          const snap = JSON.parse(ev.data);
+          state.sessions = Array.isArray(snap.sessions) ? snap.sessions : [];
+          state.devices = Array.isArray(snap.devices)
+            ? snap.devices.map(d => ({ ...d }))
+            : [];
+          state.lastSessionsAt = Date.now();
+          renderDeviceStrip();
+          renderHero();
+          applyFilterAndRender();
+          updatePollStatus();
+        } catch (err) {
+          console.warn('snapshot parse failed', err);
+        }
+      });
+
+      es.addEventListener('session-created', (ev) => {
+        if (state.paused) return;
+        try {
+          const s = JSON.parse(ev.data);
+          if (!matchesServerFilter(s)) return;
+          state.sessions.unshift(s);
+          if (state.sessions.length > 5000) state.sessions.length = 5000;
+          state.lastSessionsAt = Date.now();
+          applyFilterAndRender();
+          updatePollStatus();
+        } catch (err) {
+          console.warn('session-created parse failed', err);
+        }
+      });
+
+      es.addEventListener('sessions-cleared', () => {
+        // Intentionally NOT pause-guarded: server-side state has
+        // already changed, so dropping the local list keeps us
+        // consistent. Skipping it would leave stale rows after resume.
+        const starredCache = getState().starredSessions ?? new Map();
+        const kept = [...starredCache.values()].map(s => s.summary ?? s);
+        state.sessions = kept;
+        state.selectedId = null;
+        applyFilterAndRender();
+        renderDetailEmpty('');
+        updatePollStatus();
+      });
+
+      es.addEventListener('device-updated', (ev) => {
+        if (state.paused) return;
+        try {
+          const rec = JSON.parse(ev.data);
+          // Backend bracket-normalizes IPv6 (`::1` → `[::1]`) before
+          // shipping the record, so we can use rec.ip as the chip key
+          // directly. See util::bracket_ipv6_for_wire.
+          const ip = rec.ip;
+          const idx = state.devices.findIndex(d => d.ip === ip);
+          const next = { ...rec, _isNew: idx < 0 };
+          if (idx < 0) state.devices.push(next);
+          else state.devices[idx] = next;
+          renderDeviceStrip();
+          renderHero();
+        } catch (err) {
+          console.warn('device-updated parse failed', err);
+        }
+      });
+
+      es.addEventListener('lagged', () => {
+        fetchSessions();
+        fetchDevices();
+      });
+
+      es.onopen = () => { state.eventStatus = 'open'; updatePollStatus(); };
+      es.onerror = () => {
+        state.eventStatus = 'reconnecting';
+        updatePollStatus();
+      };
+    }
+
+    function startFallbackPolling() {
+      setInterval(fetchSessions, 4000);
+      setInterval(fetchDevices, 2000);
+      setInterval(() => { if (shouldShowHero()) fetchStatus(); }, 5000);
     }
 
     // ===== type chips wiring (task 16) ===========================
@@ -2564,11 +2769,15 @@
     initSplitter();
     paintTypeChips();
     updateMuteCount();
-    fetchStatus().then(fetchDevices).then(fetchSessions);
-    setInterval(fetchSessions, 4000);
-    setInterval(fetchDevices, 2000);
-    // /status only refresh while hero is potentially shown
-    setInterval(() => { if (shouldShowHero()) fetchStatus(); }, 5000);
+    // /status changes rarely; fetch once at boot, refresh only when
+    // hero is visible (every 30s instead of 5s — SSE doesn't carry it
+    // because it's mostly static config).
+    fetchStatus();
+    setInterval(() => { if (shouldShowHero()) fetchStatus(); }, 30000);
+
+    // Real-time sessions + devices via SSE. The snapshot frame seeds
+    // state.sessions / state.devices, so we don't pre-fetch them.
+    connectEvents();
   </script>
 </body>
 </html>

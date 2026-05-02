@@ -119,6 +119,19 @@ pub(crate) fn preview_body(body: &[u8], max_body_bytes: usize) -> BodyPreview {
     }
 }
 
+/// Normalize a parsed IP string to the canonical wire form the WebUI
+/// expects. IPv6 addresses are wrapped in square brackets (`::1` →
+/// `[::1]`) so the JS frontend can compare device identity strings
+/// against the host portion of `SocketAddr` strings (which already
+/// brace IPv6). IPv4 stays as-is. Unparseable strings pass through
+/// unchanged so the helper never panics on an unexpected payload.
+pub(crate) fn bracket_ipv6_for_wire(ip: &str) -> String {
+    match ip.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V6(_)) => format!("[{}]", ip),
+        _ => ip.to_string(),
+    }
+}
+
 pub(crate) fn looks_binary(bytes: &[u8]) -> bool {
     if bytes.is_empty() {
         return false;
@@ -231,6 +244,17 @@ mod tests {
         let preview = preview_body(&[0u8, 1, 2, 3], 64);
         assert!(preview.is_binary);
         assert!(preview.text.starts_with("00 01 02 03"));
+    }
+
+    #[test]
+    fn bracket_ipv6_for_wire_brackets_v6_only() {
+        assert_eq!(bracket_ipv6_for_wire("::1"), "[::1]");
+        assert_eq!(
+            bracket_ipv6_for_wire("fe80::1234%eth0"),
+            "fe80::1234%eth0"
+        );
+        assert_eq!(bracket_ipv6_for_wire("192.168.1.1"), "192.168.1.1");
+        assert_eq!(bracket_ipv6_for_wire("nonsense"), "nonsense");
     }
 
     #[test]
