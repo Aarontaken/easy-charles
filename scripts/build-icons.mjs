@@ -25,6 +25,7 @@ const ICONS = [
   ['ic-download', 'download'],
   ['ic-star', 'star'],
   ['ic-arrow-down', 'arrow-down-to-line'],
+  ['ic-arrow-up', 'arrow-up-to-line'],
   ['ic-chevron-down', 'chevron-down'],
   ['ic-chevron-right', 'chevron-right'],
   ['ic-expand', 'unfold-vertical'],

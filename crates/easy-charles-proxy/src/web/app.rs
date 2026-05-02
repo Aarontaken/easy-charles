@@ -36,6 +36,7 @@ mod tests {
             "APP_BASE not substituted"
         );
         assert!(html.contains("ic-search"), "icons.svg not inlined");
+        assert!(html.contains("ic-arrow-up"), "new icon missing from sprite");
         assert!(!html.contains("{{ICONS_SVG}}"), "placeholder still present");
         assert!(!html.contains("{{APP_BASE}}"), "placeholder still present");
     }

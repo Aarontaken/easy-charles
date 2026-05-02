@@ -152,10 +152,20 @@
     }
     .toolbar .seg button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
 
-    .main { display: grid; grid-template-columns: 60% 6px 40%; min-height: 0; }
+    .main {
+      display: grid; grid-template-columns: 60% 6px 40%; min-height: 0;
+      transition: grid-template-columns var(--ec-dur-mid) var(--ec-ease);
+    }
     .main.hero-mode { grid-template-columns: 1fr; }
-    .splitter { background: var(--border-soft); cursor: col-resize; }
+    .main.no-selection { grid-template-columns: 1fr 0 0; }
+    .splitter {
+      background: var(--border-soft); cursor: col-resize;
+      transition: opacity var(--ec-dur-mid) var(--ec-ease);
+    }
     .splitter:hover { background: var(--accent); }
+    .detail-pane { transition: opacity var(--ec-dur-mid) var(--ec-ease); }
+    .main.no-selection .detail-pane,
+    .main.no-selection .splitter { opacity: 0; pointer-events: none; overflow: hidden; }
 
     .table-pane { background: var(--surface); overflow: auto; }
     .table-row, .table-head {
@@ -168,9 +178,22 @@
     }
     .table-head {
       position: sticky; top: 0; background: var(--surface-2);
+      z-index: 8;
       color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em;
       padding-top: 6px; padding-bottom: 6px; border-bottom: 1px solid var(--border);
       font-size: 10px;
+    }
+    .table-head > .col-time,
+    .table-head > .col-method { background: var(--surface-2); }
+    .table-head .sort-btn {
+      display: inline-flex; align-items: center; gap: 4px;
+      padding: 0; border: 0; background: transparent;
+      color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit;
+      cursor: pointer;
+    }
+    .table-head .sort-btn .sort-indicator {
+      font-size: 10px; opacity: 0.7;
+      transform: translateY(-0.5px);
     }
     .table-row { padding-top: 5px; padding-bottom: 5px; border-bottom: 1px solid var(--border-soft); cursor: pointer; }
     .table-row:hover { background: var(--surface-2); }
@@ -195,7 +218,7 @@
 
     .detail-pane { background: var(--surface-2); overflow: auto; min-width: 0; }
     .detail-empty { padding: 40px 20px; text-align: center; color: var(--muted); }
-    .detail-header { padding: 10px 14px; border-bottom: 1px solid var(--border); background: var(--surface); }
+    .detail-header { position: relative; padding: 10px 14px; padding-right: 84px; border-bottom: 1px solid var(--border); background: var(--surface); }
     .detail-header h2 { margin: 0; font-size: 14px; font-weight: 600; }
     .detail-header .path { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--muted); margin-top: 3px; word-break: break-all; }
     .detail-header .meta { display: flex; gap: 8px; align-items: center; margin-top: 6px; font-size: 11px; color: var(--muted); }
@@ -389,6 +412,11 @@
       margin-top: var(--ec-sp-3); flex-wrap: wrap;
     }
     .ec-meta-time { font-size: 11px; color: var(--muted); }
+    .ec-detail-collapse {
+      position: absolute; top: 10px; right: 14px;
+      height: 24px; padding: 0 8px;
+      font-size: 12px;
+    }
     /* ====== end task 12 ====== */
 
     /* ====== json tree (task 13) ====== */
@@ -586,7 +614,11 @@
       <div class="table-pane" id="table-pane">
         <div class="table-head">
           <div class="col-star"></div>
-          <div class="col-time">时间</div>
+          <div class="col-time">
+            <button class="sort-btn" id="sort-time-btn" type="button" title="按时间排序">
+              时间 <span class="sort-indicator" id="sort-time-indicator">↓</span>
+            </button>
+          </div>
           <div class="col-method">方法</div>
           <div class="col-type">类型</div>
           <div class="col-host">Host / Path</div>
@@ -598,19 +630,15 @@
         <div id="table-body"></div>
       </div>
       <div class="splitter" id="splitter"></div>
-      <aside class="detail-pane" id="detail-pane">
-        <div class="detail-empty" id="detail-empty">
-          <h3 style="margin:0 0 6px;font-size:14px;color:var(--text);">未选择 session</h3>
-          <p style="margin:0;font-size:12px;">点击左侧任意一行查看 headers / body / 耗时</p>
-        </div>
-      </aside>
+      <aside class="detail-pane" id="detail-pane"></aside>
     </div>
   </div>
 
   <div class="toast" id="toast"></div>
   <div class="ec-follow-chip" id="follow-chip" hidden>
     <svg class="ic"><use href="#ic-arrow-down"/></svg>
-    <span id="follow-chip-count">0</span> 条新请求 · 点击跳转
+    <span id="follow-chip-count">0</span>
+    <span id="follow-chip-label">条新请求 · 点击跳转到最新</span>
   </div>
   <div class="ec-popover" id="ctx-menu" role="menu"></div>
   <div class="ec-popover" id="row-more-menu" role="menu"></div>
@@ -761,6 +789,7 @@
       jsonViewMode: 'tree',
       paused: false,
       follow: hydrateSlice('follow', true),
+      timeSortDesc: hydrateSlice('timeSortDesc', true),
 
       starred: hydrateSlice('starred', new Set(), true),
       muteRules: hydrateSlice('muteRules', []),
@@ -775,6 +804,7 @@
     defineReducer('view/setSearch', (s, a) => ({ ...s, search: a.value }));
     defineReducer('view/setSegment', (s, a) => ({ ...s, segment: a.value }));
     defineReducer('pref/setFollow', (s, a) => ({ ...s, follow: !!a.value }), { persist: ['follow'] });
+    defineReducer('pref/setTimeSortDesc', (s, a) => ({ ...s, timeSortDesc: !!a.value }), { persist: ['timeSortDesc'] });
     defineReducer('pref/setHideMuted', (s, a) => ({ ...s, hideMuted: !!a.value }), { persist: ['hideMuted'] });
     defineReducer('pref/toggleStar', (s, a) => {
       const next = new Set(s.starred);
@@ -1371,13 +1401,27 @@
     }
 
     // ---------- splitter ----------
-    function initSplitter() {
-      const saved = (() => { try { return localStorage.getItem(STORAGE_KEYS.splitterCols); } catch { return null; } })();
-      if (saved) els.main.style.gridTemplateColumns = saved;
+    // grid-template-columns shape we accept: "<left> 6px <right>" where each
+    // side is px / % / fr. Anything else is treated as garbage and falls back.
+    const SPLIT_COLS_RE = /^\s*\d+(?:\.\d+)?(?:px|%|fr)\s+6px\s+\d+(?:\.\d+)?(?:px|%|fr)\s*$/;
+    const DEFAULT_SPLIT_COLS = "60% 6px 40%";
+    let lastSplitCols = (() => {
+      try {
+        const saved = localStorage.getItem(STORAGE_KEYS.splitterCols);
+        if (saved && SPLIT_COLS_RE.test(saved)) return saved;
+      } catch {}
+      return DEFAULT_SPLIT_COLS;
+    })();
 
+    function defaultSplitCols() { return lastSplitCols; }
+
+    function initSplitter() {
+      // Layout (incl. saved cols) is applied by applyDetailVisibility(); we
+      // intentionally don't set inline gridTemplateColumns here to avoid a
+      // first-paint flash before applyDetailVisibility() runs.
       let dragging = false;
       els.splitter.addEventListener("mousedown", (e) => {
-        if (els.main.classList.contains("hero-mode")) return;
+        if (els.main.classList.contains("hero-mode") || !state.selectedId) return;
         dragging = true;
         document.body.style.cursor = "col-resize";
         e.preventDefault();
@@ -1388,11 +1432,25 @@
         const leftPx = Math.max(280, Math.min(rect.width - 280, e.clientX - rect.left));
         const cols = `${leftPx}px 6px 1fr`;
         els.main.style.gridTemplateColumns = cols;
+        lastSplitCols = cols;
         try { localStorage.setItem(STORAGE_KEYS.splitterCols, cols); } catch {}
       });
       window.addEventListener("mouseup", () => {
         if (dragging) { dragging = false; document.body.style.cursor = ""; }
       });
+    }
+
+    // Single source of truth: detail pane visibility is bound to state.selectedId.
+    // No independent collapse flag — clicking "收起" simply clears the selection.
+    function applyDetailVisibility() {
+      if (els.main.classList.contains("hero-mode")) return;
+      if (state.selectedId) {
+        els.main.classList.remove("no-selection");
+        els.main.style.gridTemplateColumns = defaultSplitCols();
+      } else {
+        els.main.classList.add("no-selection");
+        els.main.style.gridTemplateColumns = "";
+      }
     }
 
     // ---------- device strip ----------
@@ -1487,12 +1545,9 @@
       const host = els.detailPane.parentElement; // .main
       if (!shouldShowHero()) {
         host.classList.remove("hero-mode");
-        // restore split if previously hidden
-        const saved = (() => { try { return localStorage.getItem(STORAGE_KEYS.splitterCols); } catch { return null; } })();
-        host.style.gridTemplateColumns = saved || "60% 6px 40%";
         els.tablePane.style.display = "";
-        els.splitter.style.display = "";
         els.detailPane.style.display = "";
+        applyDetailVisibility();
         // remove any pre-existing hero
         const existing = document.getElementById("hero");
         if (existing) existing.remove();
@@ -1501,7 +1556,6 @@
       host.classList.add("hero-mode");
       host.style.gridTemplateColumns = "1fr";
       els.tablePane.style.display = "none";
-      els.splitter.style.display = "none";
       els.detailPane.style.display = "none";
 
       const proxy = state.status?.primary_address || "等待中…";
@@ -1698,6 +1752,14 @@
         if (hideMuted && isMuted(s, rules)) return false;
         return true;
       });
+      const timeSortDesc = getState().timeSortDesc !== false;
+      filtered.sort((a, b) => {
+        const ta = Date.parse(a.started_at);
+        const tb = Date.parse(b.started_at);
+        const va = Number.isNaN(ta) ? 0 : ta;
+        const vb = Number.isNaN(tb) ? 0 : tb;
+        return timeSortDesc ? (vb - va) : (va - vb);
+      });
 
       const totalAll = state.sessions.length;
       const totalErr = state.sessions.filter(s => !!s.error || (typeof s.status_code === "number" && s.status_code >= 400)).length;
@@ -1717,7 +1779,8 @@
         const row = e.target.closest('.table-row');
         if (!row) return;
         if (actBtn) { handleRowAction(actBtn.dataset.act, row); e.stopPropagation(); return; }
-        selectSession(row.dataset.id);
+        if (state.selectedId === row.dataset.id) clearSelection();
+        else selectSession(row.dataset.id);
       };
     }
 
@@ -1924,26 +1987,43 @@
       for (const row of els.tableBody.querySelectorAll(".table-row")) {
         row.setAttribute("aria-selected", row.dataset.id === id ? "true" : "false");
       }
+      applyDetailVisibility();
       loadDetail(id);
+    }
+
+    function clearSelection() {
+      state.selectedId = null;
+      for (const row of els.tableBody.querySelectorAll(".table-row")) {
+        row.setAttribute("aria-selected", "false");
+      }
+      renderDetailEmpty("");
+      applyDetailVisibility();
     }
 
     // ---------- detail ----------
     async function loadDetail(id) {
       try {
         const r = await fetch(`/__easy_charles_api/sessions/${encodeURIComponent(id)}`, { cache: "no-store" });
+        // Selection may have changed (or been cleared) while we were
+        // awaiting; drop stale results so the right pane never gets
+        // populated for an item the user is no longer viewing.
+        if (state.selectedId !== id) return;
         if (!r.ok) { renderDetailEmpty("加载失败"); return; }
         const session = await r.json();
+        if (state.selectedId !== id) return;
         if (state.starred?.has(id)) {
           dispatch({ type: 'data/cacheStarred', session });
         }
         renderDetail(session);
       } catch (e) {
+        if (state.selectedId !== id) return;
         renderDetailEmpty(e.message || "加载失败");
       }
     }
 
     function renderDetailEmpty(msg) {
-      els.detailPane.innerHTML = `<div class="detail-empty"><h3 style="margin:0 0 6px;font-size:14px;">${escapeHtml(msg || "未选择 session")}</h3></div>`;
+      if (!msg) { els.detailPane.innerHTML = ""; return; }
+      els.detailPane.innerHTML = `<div class="detail-empty"><h3 style="margin:0 0 6px;font-size:14px;">${escapeHtml(msg)}</h3></div>`;
     }
 
     function renderDetail(session) {
@@ -1960,6 +2040,9 @@
 
       els.detailPane.innerHTML = `
         <div class="detail-header">
+          <button class="ec-btn ec-detail-collapse" data-detail-act="close" title="收起详情">
+            收起 <svg class="ic"><use href="#ic-chevron-right"/></svg>
+          </button>
           <h2>${escapeHtml(session.method)} ${escapeHtml(session.host)}:${session.port}</h2>
           <div class="path">${escapeHtml(session.path)}</div>
           <div class="meta">
@@ -2006,7 +2089,7 @@
           renderTabBody(session);
         });
       }
-      els.detailPane.querySelector('.ec-detail-actions').addEventListener('click', (e) => {
+      els.detailPane.querySelector('.detail-header').addEventListener('click', (e) => {
         const btn = e.target.closest('[data-detail-act]');
         if (!btn) return;
         handleDetailAction(btn.dataset.detailAct, session, btn);
@@ -2038,6 +2121,9 @@
           renderDetail(session);
           applyFilterAndRender();
           showToast(state.starred.has(session.id) ? '已收藏' : '已取消收藏');
+          break;
+        case 'close':
+          clearSelection();
           break;
         case 'more':
           showMoreMenu(btn, session); break;
@@ -2241,9 +2327,9 @@
           state.sessions = kept;
           showToast(`已清空 ${(data.cleared ?? 0) - kept.length} 条（保留 ${kept.length} 条收藏）`);
         }
-        state.selectedId = null;
+        clearSelection();
         applyFilterAndRender();
-        renderDetailEmpty("");
+        renderHero();
       } catch (e) {
         showToast(`清理失败: ${e.message}`);
       }
@@ -2428,8 +2514,7 @@
         state.sessions = await r.json();
         state.lastSessionsAt = Date.now();
         if (state.selectedId && !state.sessions.some(s => s.id === state.selectedId)) {
-          state.selectedId = null;
-          renderDetailEmpty("");
+          clearSelection();
         }
         applyFilterAndRender();
         updatePollStatus();
@@ -2491,8 +2576,7 @@
             : [];
           state.lastSessionsAt = Date.now();
           if (state.selectedId && !state.sessions.some(s => s.id === state.selectedId)) {
-            state.selectedId = null;
-            renderDetailEmpty('');
+            clearSelection();
           }
           renderDeviceStrip();
           renderHero();
@@ -2526,9 +2610,9 @@
         const starredCache = getState().starredSessions ?? new Map();
         const kept = [...starredCache.values()].map(s => s.summary ?? s);
         state.sessions = kept;
-        state.selectedId = null;
+        clearSelection();
         applyFilterAndRender();
-        renderDetailEmpty('');
+        renderHero();
         updatePollStatus();
       });
 
@@ -2718,18 +2802,78 @@
     const followBtn = document.getElementById('follow-btn');
     const followChip = document.getElementById('follow-chip');
     const followChipCount = document.getElementById('follow-chip-count');
+    const followChipLabel = document.getElementById('follow-chip-label');
+    const followChipIconUse = followChip?.querySelector('use') ?? null;
+    const sortTimeBtn = document.getElementById('sort-time-btn');
+    const sortTimeIndicator = document.getElementById('sort-time-indicator');
+
+    function latestEdge() {
+      return getState().timeSortDesc !== false ? 'top' : 'bottom';
+    }
+
+    function isAtLatestEdge() {
+      const edge = latestEdge();
+      if (edge === 'top') return els.tablePane.scrollTop <= 4;
+      return els.tablePane.scrollTop + els.tablePane.clientHeight >= els.tablePane.scrollHeight - 4;
+    }
+
+    function canScrollToLatestEdge() {
+      return els.tablePane.scrollHeight > els.tablePane.clientHeight + 4;
+    }
+
+    function scrollToLatestEdge() {
+      if (latestEdge() === 'top') els.tablePane.scrollTop = 0;
+      else els.tablePane.scrollTop = els.tablePane.scrollHeight;
+    }
+
+    function syncFollowHintBySort() {
+      const toBottom = latestEdge() === 'bottom';
+      if (followChipLabel) {
+        followChipLabel.textContent = toBottom ? '条新请求 · 点击下滚到最新' : '条新请求 · 点击上滚到最新';
+      }
+      const iconRef = toBottom ? '#ic-arrow-down' : '#ic-arrow-up';
+      if (followChipIconUse) {
+        followChipIconUse.setAttribute('href', iconRef);
+        // Safari/WebKit still relies on xlink:href for some inline <use> updates.
+        try { followChipIconUse.setAttribute('xlink:href', iconRef); } catch {}
+      }
+      if (sortTimeIndicator) {
+        sortTimeIndicator.textContent = getState().timeSortDesc !== false ? '↓' : '↑';
+      }
+    }
 
     followBtn.dataset.on = String(getState().follow);
+    syncFollowHintBySort();
     followBtn.addEventListener('click', () => {
       const next = !(getState().follow);
       dispatch({ type: 'pref/setFollow', value: next });
       followBtn.dataset.on = String(next);
-      if (next) { userScrolledAway = false; pendingNew = 0; followChip.hidden = true; scrollToBottom(); }
+      if (next) { userScrolledAway = false; pendingNew = 0; followChip.hidden = true; scrollToLatestEdge(); }
     });
+    if (sortTimeBtn) {
+      sortTimeBtn.addEventListener('click', () => {
+        const next = !(getState().timeSortDesc !== false);
+        dispatch({ type: 'pref/setTimeSortDesc', value: next });
+        syncFollowHintBySort();
+        pendingNew = 0;
+        followChip.hidden = true;
+        userScrolledAway = false;
+        applyFilterAndRender();
+        if (getState().follow) requestAnimationFrame(scrollToLatestEdge);
+      });
+    }
 
     els.tablePane.addEventListener('scroll', () => {
-      const atBottom = els.tablePane.scrollTop + els.tablePane.clientHeight >= els.tablePane.scrollHeight - 4;
-      if (!atBottom && getState().follow) userScrolledAway = true;
+      const atLatest = isAtLatestEdge();
+      if (!atLatest) {
+        if (getState().follow) userScrolledAway = true;
+      } else {
+        userScrolledAway = false;
+        if (pendingNew > 0) {
+          pendingNew = 0;
+          followChip.hidden = true;
+        }
+      }
       if (state._lastFiltered?.length > 200) {
         if (_scrollRaf) return;
         _scrollRaf = requestAnimationFrame(() => {
@@ -2743,23 +2887,43 @@
       pendingNew = 0;
       followChip.hidden = true;
       userScrolledAway = false;
-      scrollToBottom();
+      scrollToLatestEdge();
     });
-
-    function scrollToBottom() {
-      els.tablePane.scrollTop = els.tablePane.scrollHeight;
-    }
 
     const _origRender = applyFilterAndRender;
     applyFilterAndRender = function() {
-      const prevCount = els.tableBody.children.length;
+      const prevFiltered = state._lastFiltered ?? [];
+      const prevCount = state._lastFiltered?.length ?? 0;
+      const selectedId = state.selectedId;
+      const prevSelectedIdx = selectedId ? prevFiltered.findIndex(s => s.id === selectedId) : -1;
+      const prevSelectedViewportOffset = prevSelectedIdx >= 0
+        ? (prevSelectedIdx * ROW_H - els.tablePane.scrollTop)
+        : null;
       _origRender.apply(this, arguments);
-      const nextCount = els.tableBody.children.length;
+      const nextFiltered = state._lastFiltered ?? [];
+      const nextCount = nextFiltered.length;
       const delta = nextCount - prevCount;
+      const hasPinnedSelection = !!selectedId && nextFiltered.some(s => s.id === selectedId);
+      const shouldAutoFollowLatest = getState().follow && !userScrolledAway && !hasPinnedSelection;
+
+      if (hasPinnedSelection && prevSelectedViewportOffset != null) {
+        const nextSelectedIdx = nextFiltered.findIndex(s => s.id === selectedId);
+        if (nextSelectedIdx >= 0) {
+          const maxScrollTop = Math.max(0, els.tablePane.scrollHeight - els.tablePane.clientHeight);
+          const desiredScrollTop = nextSelectedIdx * ROW_H - prevSelectedViewportOffset;
+          els.tablePane.scrollTop = Math.max(0, Math.min(maxScrollTop, desiredScrollTop));
+        }
+      }
+
       if (delta > 0) {
-        if (getState().follow && !userScrolledAway) {
-          requestAnimationFrame(scrollToBottom);
+        if (shouldAutoFollowLatest) {
+          requestAnimationFrame(scrollToLatestEdge);
         } else {
+          if (!canScrollToLatestEdge()) {
+            pendingNew = 0;
+            followChip.hidden = true;
+            return;
+          }
           pendingNew += delta;
           followChipCount.textContent = pendingNew;
           followChip.hidden = false;
@@ -2772,6 +2936,7 @@
     initTheme();
     loadOffChips();
     initSplitter();
+    applyDetailVisibility();
     paintTypeChips();
     updateMuteCount();
     // /status changes rarely; fetch once at boot, refresh only when
