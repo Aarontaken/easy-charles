@@ -69,6 +69,7 @@ where
     S: SessionStore + 'static,
 {
     let cleared = runtime.clear_sessions();
+    runtime.broadcast_sessions_cleared();
     let body = serde_json::to_string(&json!({ "cleared": cleared }))?;
     super::response(StatusCode::OK, "application/json; charset=utf-8", body)
 }
@@ -782,5 +783,25 @@ mod tests {
                 "expected `{field}` retained in /status, got: {parsed}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn clear_sessions_publishes_sessions_cleared_event() {
+        use crate::events::ProxyEvent;
+        use crate::runtime::test_helpers::{mk_session, test_runtime};
+        use std::sync::Arc;
+
+        let test = test_runtime();
+        let runtime = Arc::new(test.runtime);
+        runtime.store.insert(mk_session("x"));
+
+        let mut rx = runtime.event_subscriber();
+        let _ = clear_sessions(&runtime).expect("response built");
+
+        let event = tokio::time::timeout(std::time::Duration::from_millis(200), rx.recv())
+            .await
+            .expect("event arrived within 200ms")
+            .expect("event channel still open");
+        assert!(matches!(event, ProxyEvent::SessionsCleared));
     }
 }
