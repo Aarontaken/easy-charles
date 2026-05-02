@@ -2490,6 +2490,10 @@
             ? snap.devices.map(d => ({ ...d }))
             : [];
           state.lastSessionsAt = Date.now();
+          if (state.selectedId && !state.sessions.some(s => s.id === state.selectedId)) {
+            state.selectedId = null;
+            renderDetailEmpty('');
+          }
           renderDeviceStrip();
           renderHero();
           applyFilterAndRender();
@@ -2504,6 +2508,7 @@
         try {
           const s = JSON.parse(ev.data);
           if (!matchesServerFilter(s)) return;
+          if (state.sessions.some(existing => existing.id === s.id)) return;
           state.sessions.unshift(s);
           if (state.sessions.length > 5000) state.sessions.length = 5000;
           state.lastSessionsAt = Date.now();

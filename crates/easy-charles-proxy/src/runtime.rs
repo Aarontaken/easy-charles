@@ -36,11 +36,27 @@ use crate::upstream::MaybeProxyConnector;
 use crate::web;
 use crate::ProxyBody;
 
+/// Capacity of the per-runtime [`EventBus`] broadcast channel. Sized to
+/// buffer ~10s of bursty traffic for a slow subscriber (browser GC pause,
+/// background tab throttling); overflow triggers a `Lagged` event that
+/// the SSE handler converts to an `event: lagged` frame so the client
+/// can refetch and resync.
+const EVENT_BUS_CAPACITY: usize = 256;
+
 /// Shared, cheaply-cloneable proxy runtime.
 ///
 /// Holds the upstream HTTPS-capable HTTP client, generated CA, session store,
 /// and config. All `forward_request` / `intercept_tls` / web handlers operate
 /// against this struct.
+///
+/// **Event ordering invariant:** every `ProxyEvent` published from a
+/// method on this struct fires *after* the corresponding store / client
+/// registry mutation has returned. Subscribers may therefore assume
+/// the new state is observable (via `list_sessions`, `current_devices`,
+/// etc.) before they see the event. This invariant is upheld in
+/// `record_session`, `broadcast_sessions_cleared`, and the three
+/// `record_*_by` device wrappers — preserve it when adding new
+/// publish sites.
 pub struct ProxyRuntime<S>
 where
     S: SessionStore + 'static,
@@ -97,7 +113,7 @@ where
             client,
             reported_denials: Arc::new(Mutex::new(HashSet::new())),
             clients: Arc::new(ClientRegistry::with_local_ips(host_local_ips())),
-            events: crate::events::EventBus::new(256),
+            events: crate::events::EventBus::new(EVENT_BUS_CAPACITY),
         })
     }
 

@@ -21,11 +21,12 @@ use crate::clients::ClientRecord;
 // negligible compared to the indirection cost. Keep variants inline.
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, Serialize)]
-// The SSE handler (Task 6) only serializes the inner payload of each
-// variant, so `tag = "type"` is currently not on the wire. It is
-// retained for forward-compat and ad-hoc debug serialization (e.g.
-// `serde_json::to_string(&event)` in logs) where the variant tag is
-// useful for disambiguation.
+// `tag = "type"` and the `Serialize` derive are kept primarily as a
+// safety net for `Debug` use and any future code path that wants to
+// serialize a `ProxyEvent` whole. The actual SSE wire format is built
+// by `encode_proxy_event` in `web/events.rs`, which only serializes
+// each variant's inner payload — so changing this serde shape will
+// NOT change what the WebUI sees over the wire.
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum ProxyEvent {
     /// A new captured request finished and was inserted into the store.
