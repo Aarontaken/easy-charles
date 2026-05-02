@@ -9,7 +9,6 @@ use anyhow::{anyhow, Result};
 use bytes::Bytes;
 use easy_charles_core::storage::SessionStore;
 use http::{Request, Response, StatusCode};
-use http_body_util::Full;
 use hyper::body::Incoming;
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
@@ -62,7 +61,7 @@ where
         }
         return Ok(Response::builder()
             .status(StatusCode::FORBIDDEN)
-            .body(Full::new(Bytes::from_static(
+            .body(crate::proxy_body::fixed(Bytes::from_static(
                 b"easy-charles: this client IP is not in --allow-client",
             )))?);
     }
@@ -89,7 +88,7 @@ where
 
     Ok(Response::builder()
         .status(StatusCode::OK)
-        .body(Full::new(Bytes::new()))?)
+        .body(crate::proxy_body::empty())?)
 }
 
 async fn intercept_tls<S>(

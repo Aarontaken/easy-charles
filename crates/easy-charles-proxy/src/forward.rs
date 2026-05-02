@@ -10,7 +10,7 @@ use easy_charles_core::model::{BodyPreview, Session};
 use easy_charles_core::storage::SessionStore;
 use http::header::HOST;
 use http::{Request, Response, StatusCode};
-use http_body_util::{BodyExt, Full};
+use http_body_util::BodyExt;
 use hyper::body::Incoming;
 use uuid::Uuid;
 
@@ -109,7 +109,7 @@ where
         }
     }
     builder = builder.header(HOST, host_header(&host, port, &scheme));
-    let upstream_request = builder.body(Full::new(request_bytes.clone()))?;
+    let upstream_request = builder.body(crate::proxy_body::fixed(request_bytes.clone()))?;
 
     let response_result = runtime.client.request(upstream_request).await;
 
@@ -143,7 +143,7 @@ where
             for header in response_headers {
                 builder = builder.header(header.name, header.value);
             }
-            Ok(builder.body(Full::new(response_bytes))?)
+            Ok(builder.body(crate::proxy_body::fixed(response_bytes))?)
         }
         Err(error) => {
             let description = describe_error_chain(&error);

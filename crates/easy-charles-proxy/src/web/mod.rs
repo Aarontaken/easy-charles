@@ -19,7 +19,6 @@ use bytes::Bytes;
 use easy_charles_core::storage::SessionStore;
 use http::header::CONTENT_TYPE;
 use http::{Method, Request, Response, StatusCode};
-use http_body_util::Full;
 use hyper::body::Incoming;
 
 use crate::runtime::ProxyRuntime;
@@ -95,12 +94,15 @@ pub(crate) fn response(
     Ok(Response::builder()
         .status(status)
         .header(CONTENT_TYPE, content_type)
-        .body(Full::new(Bytes::from(body.into())))?)
+        .body(crate::proxy_body::fixed(body.into()))?)
 }
 
 pub(crate) fn plain(status: StatusCode, body: &str) -> Response<ProxyBody> {
-    response(status, "text/plain; charset=utf-8", body)
-        .unwrap_or_else(|_| Response::new(Full::new(Bytes::from_static(b"internal error"))))
+    response(status, "text/plain; charset=utf-8", body).unwrap_or_else(|_| {
+        Response::new(crate::proxy_body::fixed(Bytes::from_static(
+            b"internal error",
+        )))
+    })
 }
 
 /// Empty `204` response with a long Cache-Control so browsers stop hammering
@@ -110,7 +112,7 @@ fn favicon() -> Response<ProxyBody> {
     Response::builder()
         .status(StatusCode::NO_CONTENT)
         .header("Cache-Control", "public, max-age=86400, immutable")
-        .body(Full::new(Bytes::new()))
+        .body(crate::proxy_body::empty())
         .unwrap_or_else(|err| error_response(err.into()))
 }
 
@@ -122,7 +124,7 @@ fn well_known_404() -> Response<ProxyBody> {
         .status(StatusCode::NOT_FOUND)
         .header(CONTENT_TYPE, "text/plain; charset=utf-8")
         .header("Cache-Control", "public, max-age=86400, immutable")
-        .body(Full::new(Bytes::from_static(b"not found")))
+        .body(crate::proxy_body::fixed(Bytes::from_static(b"not found")))
         .unwrap_or_else(|err| error_response(err.into()))
 }
 

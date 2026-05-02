@@ -2,12 +2,10 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use anyhow::Result;
-use bytes::Bytes;
 use easy_charles_core::model::SessionFilter;
 use easy_charles_core::storage::SessionStore;
 use http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
 use http::{Response, StatusCode};
-use http_body_util::Full;
 use serde_json::json;
 
 use crate::runtime::ProxyRuntime;
@@ -50,7 +48,7 @@ fn cert_response(pem: String) -> Result<Response<ProxyBody>> {
             CONTENT_DISPOSITION,
             "attachment; filename=\"easy-charles-ca.crt\"",
         )
-        .body(Full::new(Bytes::from(pem)))?)
+        .body(crate::proxy_body::fixed(pem))?)
 }
 
 pub(super) fn sessions<S>(
@@ -174,7 +172,7 @@ where
         .header(CONTENT_TYPE, content_type)
         .header(CONTENT_DISPOSITION, disposition)
         .header("X-Content-Type-Options", "nosniff")
-        .body(Full::new(Bytes::from(bytes)))
+        .body(crate::proxy_body::fixed(bytes))
         .unwrap_or_else(|err| super::error_response(err.into()))
 }
 
