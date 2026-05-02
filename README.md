@@ -124,8 +124,11 @@ What works today:
 - In-memory session store with FIFO eviction.
 - Embedded web UI at `/app` with a quick-access onboarding panel (live
   proxy address, scan-to-install cert QR code, live connected-clients
-  list). Android onboarding page at `/setup`, cert download at `/cert`,
-  health check at `/check`.
+  list). Sessions and devices update in real time over an SSE
+  subscription to `/__easy_charles_api/events` — captured requests
+  appear within the connection's RTT (<100ms on LAN). Android
+  onboarding page at `/setup`, cert download at `/cert`, health check
+  at `/check`.
 - Inspect experience at `/app`: type/size columns, JSON tree viewer with
   jq-path copy, inline media preview (image/video/audio/font/PDF), mute
   rules with import/export, field-prefix search
@@ -137,7 +140,13 @@ What works today:
   - `/__easy_charles_api/sessions/<id>`
   - `/__easy_charles_api/export?format=json|har`
   - `/__easy_charles_api/status` — JSON snapshot of proxy address, cert
-    URL, allowlist, and connected clients (polled by the WebUI every 2s).
+    URL, allowlist, and connected clients.
+  - `/__easy_charles_api/events` — `text/event-stream` (SSE). On
+    connect, the server writes one `event: snapshot` frame with the
+    full sessions + devices state, then pushes `event: session-created`
+    / `event: sessions-cleared` / `event: device-updated` frames as
+    state changes. The WebUI consumes this directly; agents can also
+    `curl -N` it. Heartbeat comment line every 30s.
   - `/__easy_charles_api/qr?text=<url>&scale=<1-20>` — SVG QR code for
     arbitrary text; used by the WebUI to render the cert-download QR.
 - Unit tests cover pure helpers (`util`, `addr`, `time`, query parsing,
