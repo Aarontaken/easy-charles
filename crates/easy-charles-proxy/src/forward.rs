@@ -121,7 +121,7 @@ where
             let response_body_preview =
                 preview_body(&response_bytes, runtime.config.max_body_bytes);
 
-            runtime.store.insert(Session {
+            runtime.record_session(Session {
                 id: request_id,
                 started_at: rfc3339_now(),
                 duration_ms: Some(started_at.elapsed().as_millis()),
@@ -147,7 +147,7 @@ where
         }
         Err(error) => {
             let description = describe_error_chain(&error);
-            runtime.store.insert(Session {
+            runtime.record_session(Session {
                 id: request_id,
                 started_at: rfc3339_now(),
                 duration_ms: Some(started_at.elapsed().as_millis()),

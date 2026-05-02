@@ -54,6 +54,7 @@ where
     /// stdout when a Mac app keeps retrying.
     pub(crate) reported_denials: Arc<Mutex<HashSet<IpAddr>>>,
     pub(crate) clients: Arc<ClientRegistry>,
+    pub(crate) events: crate::events::EventBus,
 }
 
 impl<S> Clone for ProxyRuntime<S>
@@ -68,6 +69,7 @@ where
             client: self.client.clone(),
             reported_denials: self.reported_denials.clone(),
             clients: self.clients.clone(),
+            events: self.events.clone(),
         }
     }
 }
@@ -95,6 +97,7 @@ where
             client,
             reported_denials: Arc::new(Mutex::new(HashSet::new())),
             clients: Arc::new(ClientRegistry::with_local_ips(host_local_ips())),
+            events: crate::events::EventBus::new(256),
         })
     }
 
@@ -118,18 +121,33 @@ where
     /// onboarding record, or `None` if `ip` is loopback (we ignore
     /// the local WebUI's own traffic).
     pub(crate) fn record_request_from(&self, ip: IpAddr) -> Option<RecordOutcome> {
-        self.clients.record_request(ip)
+        let outcome = self.clients.record_request(ip)?;
+        self.events
+            .publish(crate::events::ProxyEvent::DeviceUpdated(
+                outcome.record.clone(),
+            ));
+        Some(outcome)
     }
 
     pub(crate) fn record_cert_downloaded_by(&self, ip: IpAddr) -> Option<RecordOutcome> {
-        self.clients.record_cert_download(ip)
+        let outcome = self.clients.record_cert_download(ip)?;
+        self.events
+            .publish(crate::events::ProxyEvent::DeviceUpdated(
+                outcome.record.clone(),
+            ));
+        Some(outcome)
     }
 
     /// Called from the CONNECT handler after a TLS handshake against a
     /// minted leaf cert succeeds — at that point we know the device
     /// trusts our CA, regardless of how the file got onto it.
     pub(crate) fn record_cert_trusted_by(&self, ip: IpAddr) -> Option<RecordOutcome> {
-        self.clients.record_cert_trusted(ip)
+        let outcome = self.clients.record_cert_trusted(ip)?;
+        self.events
+            .publish(crate::events::ProxyEvent::DeviceUpdated(
+                outcome.record.clone(),
+            ));
+        Some(outcome)
     }
 
     pub fn client_overview(&self) -> Vec<ClientRecord> {
@@ -154,6 +172,35 @@ where
 
     pub fn clear_sessions(&self) -> usize {
         self.store.clear()
+    }
+
+    /// Record a captured session: insert into the store AND broadcast a
+    /// `SessionCreated` event so SSE subscribers see it in real time.
+    /// Replaces direct `store.insert` calls in the forward path.
+    pub fn record_session(&self, session: Session) {
+        let summary = session.summary();
+        self.store.insert(session);
+        self.events
+            .publish(crate::events::ProxyEvent::SessionCreated(summary));
+    }
+
+    /// Notify SSE subscribers that the session store was cleared. Called
+    /// from the DELETE /sessions HTTP handler.
+    pub fn broadcast_sessions_cleared(&self) {
+        self.events
+            .publish(crate::events::ProxyEvent::SessionsCleared);
+    }
+
+    /// Subscribe to the runtime's broadcast bus. Used by the SSE handler
+    /// to fan events out to a connected WebUI client.
+    pub fn event_subscriber(&self) -> tokio::sync::broadcast::Receiver<crate::events::ProxyEvent> {
+        self.events.subscribe()
+    }
+
+    /// Snapshot of the current device list, used by the SSE handler's
+    /// initial `snapshot` frame.
+    pub fn current_devices(&self) -> Vec<ClientRecord> {
+        self.clients.snapshot()
     }
 
     pub fn get_session(&self, id: &str) -> Option<Session> {
@@ -456,5 +503,64 @@ mod tests {
         let cleared = runtime.clear_sessions();
         assert_eq!(cleared, 2);
         assert!(runtime.list_sessions().is_empty());
+    }
+
+    #[tokio::test]
+    async fn record_session_writes_store_and_publishes_session_created() {
+        use crate::events::ProxyEvent;
+        let test = test_helpers::test_runtime();
+        let runtime = std::sync::Arc::new(test.runtime);
+
+        let mut rx = runtime.event_subscriber();
+        let session = test_helpers::mk_session("abc");
+        runtime.record_session(session);
+
+        assert_eq!(runtime.list_sessions().len(), 1);
+        let event = tokio::time::timeout(std::time::Duration::from_millis(200), rx.recv())
+            .await
+            .expect("event arrived within 200ms")
+            .expect("event channel still open");
+        match event {
+            ProxyEvent::SessionCreated(summary) => assert_eq!(summary.id, "abc"),
+            other => panic!("unexpected event: {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn broadcast_sessions_cleared_publishes_event() {
+        use crate::events::ProxyEvent;
+        let test = test_helpers::test_runtime();
+        let runtime = std::sync::Arc::new(test.runtime);
+        runtime.store.insert(test_helpers::mk_session("a"));
+
+        let mut rx = runtime.event_subscriber();
+        runtime.broadcast_sessions_cleared();
+
+        let event = tokio::time::timeout(std::time::Duration::from_millis(200), rx.recv())
+            .await
+            .expect("event arrived within 200ms")
+            .expect("event channel still open");
+        assert!(matches!(event, ProxyEvent::SessionsCleared));
+    }
+
+    #[tokio::test]
+    async fn record_request_from_emits_device_updated() {
+        use crate::events::ProxyEvent;
+        use std::net::IpAddr;
+        let test = test_helpers::test_runtime();
+        let runtime = std::sync::Arc::new(test.runtime);
+
+        let mut rx = runtime.event_subscriber();
+        let phone: IpAddr = "192.168.31.55".parse().unwrap();
+        runtime.record_request_from(phone);
+
+        let event = tokio::time::timeout(std::time::Duration::from_millis(200), rx.recv())
+            .await
+            .expect("event arrived within 200ms")
+            .expect("event channel still open");
+        match event {
+            ProxyEvent::DeviceUpdated(rec) => assert_eq!(rec.ip, "192.168.31.55"),
+            other => panic!("unexpected event: {other:?}"),
+        }
     }
 }
