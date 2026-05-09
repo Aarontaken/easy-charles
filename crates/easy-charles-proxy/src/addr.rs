@@ -117,7 +117,14 @@ fn enumerate_interface_ips() -> Vec<IpAddr> {
         let mut current = ifap;
         while !current.is_null() {
             let ifa = &*current;
-            if !ifa.ifa_addr.is_null() {
+            // Skip any interface flagged IFF_LOOPBACK — this excludes not only
+            // the conventional 127.x addresses on `lo0` but also VPN virtual
+            // IPs that are assigned to the loopback interface (e.g. a
+            // 172.30.x.x address from a corporate VPN living on `lo0`).
+            // `ip.is_loopback()` only covers 127.0.0.0/8 and would miss those.
+            let is_loopback_iface =
+                (ifa.ifa_flags as libc::c_int & libc::IFF_LOOPBACK) != 0;
+            if !is_loopback_iface && !ifa.ifa_addr.is_null() {
                 let sa = &*ifa.ifa_addr;
                 if sa.sa_family as i32 == libc::AF_INET {
                     let sin = &*(ifa.ifa_addr as *const libc::sockaddr_in);
