@@ -118,6 +118,10 @@ fn encode_proxy_event(event: &ProxyEvent) -> Bytes {
             "session-created",
             serde_json::to_string(summary).unwrap_or_else(|_| "{}".into()),
         ),
+        ProxyEvent::SessionUpdated(summary) => (
+            "session-updated",
+            serde_json::to_string(summary).unwrap_or_else(|_| "{}".into()),
+        ),
         ProxyEvent::SessionsCleared => ("sessions-cleared", "{}".to_string()),
         ProxyEvent::DeviceUpdated(record) => (
             "device-updated",

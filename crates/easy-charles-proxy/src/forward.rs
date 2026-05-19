@@ -88,12 +88,12 @@ struct RequestMeta {
     content_encoding: Option<String>,
 }
 
-/// Perform the upstream HTTP round-trip, record the session, and send the
+/// Perform the upstream HTTP round-trip, update the session, and send the
 /// response back through `tx`.
 ///
 /// This function runs inside a `tokio::spawn`-ed task so it is **not**
 /// cancelled when the client (phone) closes its connection early. Every
-/// request that reaches this function will produce a session entry,
+/// request that reaches this function will produce a completed session entry,
 /// regardless of whether the client is still waiting for the reply.
 async fn do_upstream_and_record<S>(
     runtime: Arc<ProxyRuntime<S>>,
@@ -109,8 +109,31 @@ async fn do_upstream_and_record<S>(
     let _ = tx.send(response);
 }
 
+/// Build a pending (in-flight) `Session` record from known request metadata.
+/// Fields that require the upstream response are left at their zero/None values.
+fn pending_session(meta: &RequestMeta) -> Session {
+    Session {
+        id: meta.id.clone(),
+        started_at: rfc3339_now(),
+        duration_ms: None,
+        client_addr: meta.client_addr.to_string(),
+        scheme: meta.scheme.clone(),
+        method: meta.method.clone(),
+        host: meta.host.clone(),
+        port: meta.port,
+        path: meta.path.clone(),
+        status_code: None,
+        request_headers: meta.request_headers.clone(),
+        request_body_preview: meta.request_body_preview.clone(),
+        response_headers: vec![],
+        response_body_preview: empty_body_preview(),
+        error: None,
+    }
+}
+
 /// Inner workhorse: send the request upstream, handle timeout / error, decompress,
-/// record the session, and return the response to forward to the client.
+/// update the already-inserted pending session, and return the response to forward
+/// to the client.
 async fn run_upstream<S>(
     runtime: &Arc<ProxyRuntime<S>>,
     upstream_request: Request<ProxyBody>,
@@ -145,7 +168,7 @@ where
                 "upstream timed out after {}s (no response received)",
                 UPSTREAM_RESPONSE_TIMEOUT.as_secs()
             );
-            runtime.record_session(Session {
+            runtime.update_session(Session {
                 id: request_id,
                 started_at: rfc3339_now(),
                 duration_ms: Some(started_at.elapsed().as_millis()),
@@ -183,7 +206,7 @@ where
                 Ok(Ok(collected)) => collected.to_bytes(),
                 Ok(Err(e)) => {
                     let description = describe_error_chain(&e);
-                    runtime.record_session(Session {
+                    runtime.update_session(Session {
                         id: request_id,
                         started_at: rfc3339_now(),
                         duration_ms: Some(started_at.elapsed().as_millis()),
@@ -212,7 +235,7 @@ where
                         "upstream timed out after {}s (reading response body)",
                         UPSTREAM_BODY_TIMEOUT.as_secs()
                     );
-                    runtime.record_session(Session {
+                    runtime.update_session(Session {
                         id: request_id,
                         started_at: rfc3339_now(),
                         duration_ms: Some(started_at.elapsed().as_millis()),
@@ -255,7 +278,7 @@ where
             let response_body_preview =
                 preview_body(&response_bytes, runtime.config.max_body_bytes);
 
-            runtime.record_session(Session {
+            runtime.update_session(Session {
                 id: request_id,
                 started_at: rfc3339_now(),
                 duration_ms: Some(started_at.elapsed().as_millis()),
@@ -287,7 +310,7 @@ where
         }
         Err(error) => {
             let description = describe_error_chain(&error);
-            runtime.record_session(Session {
+            runtime.update_session(Session {
                 id: request_id,
                 started_at: rfc3339_now(),
                 duration_ms: Some(started_at.elapsed().as_millis()),
@@ -422,10 +445,14 @@ where
         content_encoding,
     };
 
-    // Spawn the upstream round-trip and session recording in an independent
+    // Insert a pending session immediately so the request is visible in the
+    // WebUI as soon as it arrives, before the upstream responds.
+    runtime.record_session(pending_session(&meta));
+
+    // Spawn the upstream round-trip and session update in an independent
     // task. This task is NOT tied to the client connection — even if the
     // phone drops the connection before the server responds, the task keeps
-    // running and the session is always recorded.
+    // running and updates the session with the final result.
     let (tx, rx) = oneshot::channel();
     tokio::spawn(do_upstream_and_record(Arc::clone(runtime), upstream_request, meta, tx));
 

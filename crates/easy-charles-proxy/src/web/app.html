@@ -2621,6 +2621,29 @@
         }
       });
 
+      es.addEventListener('session-updated', (ev) => {
+        try {
+          const s = JSON.parse(ev.data);
+          const idx = state.sessions.findIndex(e => e.id === s.id);
+          if (idx >= 0) {
+            state.sessions[idx] = s;
+          } else {
+            // Arrived out of order (e.g. after reconnect); treat as new.
+            if (!matchesServerFilter(s)) return;
+            state.sessions.unshift(s);
+            if (state.sessions.length > 5000) state.sessions.length = 5000;
+          }
+          state.lastSessionsAt = Date.now();
+          applyFilterAndRender();
+          updatePollStatus();
+          // If the user has this session open in the detail pane, reload
+          // it so they see the completed response instead of the pending stub.
+          if (state.selectedId === s.id) loadDetail(s.id);
+        } catch (err) {
+          console.warn('session-updated parse failed', err);
+        }
+      });
+
       es.addEventListener('sessions-cleared', () => {
         // Intentionally NOT pause-guarded: server-side state has
         // already changed, so dropping the local list keeps us

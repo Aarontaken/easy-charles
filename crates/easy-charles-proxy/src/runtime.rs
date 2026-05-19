@@ -190,14 +190,23 @@ where
         self.store.clear()
     }
 
-    /// Record a captured session: insert into the store AND broadcast a
-    /// `SessionCreated` event so SSE subscribers see it in real time.
-    /// Replaces direct `store.insert` calls in the forward path.
+    /// Insert a new session (pending or complete) and broadcast
+    /// `SessionCreated` so WebUI subscribers see it immediately.
     pub fn record_session(&self, session: Session) {
         let summary = session.summary();
         self.store.insert(session);
         self.events
             .publish(crate::events::ProxyEvent::SessionCreated(summary));
+    }
+
+    /// Update an existing session in-place and broadcast `SessionUpdated`
+    /// so WebUI subscribers can patch the row without a full re-fetch.
+    /// Uses the same `store.insert` path, which is already an upsert.
+    pub fn update_session(&self, session: Session) {
+        let summary = session.summary();
+        self.store.insert(session);
+        self.events
+            .publish(crate::events::ProxyEvent::SessionUpdated(summary));
     }
 
     /// Notify SSE subscribers that the session store was cleared. Called

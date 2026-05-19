@@ -29,8 +29,12 @@ use crate::clients::ClientRecord;
 // NOT change what the WebUI sees over the wire.
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum ProxyEvent {
-    /// A new captured request finished and was inserted into the store.
+    /// A new request arrived and was inserted into the store as pending
+    /// (status_code / duration_ms are None until the round-trip finishes).
     SessionCreated(SessionSummary),
+    /// An existing session was updated in-place (status_code, duration_ms,
+    /// error, and response fields filled in after the upstream replied).
+    SessionUpdated(SessionSummary),
     /// The store was cleared (DELETE /sessions). Subscribers should
     /// drop their local list.
     SessionsCleared,
