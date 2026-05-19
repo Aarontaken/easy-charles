@@ -13,13 +13,8 @@ use http::header::HOST;
 use http::{Request, Response, StatusCode};
 use http_body_util::BodyExt;
 use hyper::body::Incoming;
+use tokio::sync::oneshot;
 use uuid::Uuid;
-
-/// How long to wait for the upstream to send back the first response byte.
-const UPSTREAM_RESPONSE_TIMEOUT: Duration = Duration::from_secs(30);
-/// How long to wait for the upstream to finish streaming the response body
-/// after the headers have arrived.
-const UPSTREAM_BODY_TIMEOUT: Duration = Duration::from_secs(30);
 
 use crate::runtime::ProxyRuntime;
 use crate::time::rfc3339_now;
@@ -29,6 +24,12 @@ use crate::util::{
 };
 use crate::web;
 use crate::ProxyBody;
+
+/// How long to wait for the upstream to send back the first response byte.
+const UPSTREAM_RESPONSE_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long to wait for the upstream to finish streaming the response body
+/// after the headers have arrived.
+const UPSTREAM_BODY_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Decompress `data` according to the `Content-Encoding` value.
 ///
@@ -72,6 +73,265 @@ fn describe_error_chain(error: &(dyn std::error::Error + 'static)) -> String {
     parts.join(" | ")
 }
 
+/// Metadata collected from the request before the upstream round-trip.
+struct RequestMeta {
+    id: String,
+    started_at: Instant,
+    client_addr: SocketAddr,
+    scheme: String,
+    method: String,
+    host: String,
+    port: u16,
+    path: String,
+    request_headers: Vec<easy_charles_core::model::Header>,
+    request_body_preview: BodyPreview,
+    content_encoding: Option<String>,
+}
+
+/// Perform the upstream HTTP round-trip, record the session, and send the
+/// response back through `tx`.
+///
+/// This function runs inside a `tokio::spawn`-ed task so it is **not**
+/// cancelled when the client (phone) closes its connection early. Every
+/// request that reaches this function will produce a session entry,
+/// regardless of whether the client is still waiting for the reply.
+async fn do_upstream_and_record<S>(
+    runtime: Arc<ProxyRuntime<S>>,
+    upstream_request: Request<ProxyBody>,
+    meta: RequestMeta,
+    tx: oneshot::Sender<Response<ProxyBody>>,
+) where
+    S: SessionStore + 'static,
+{
+    let response = run_upstream(&runtime, upstream_request, meta).await;
+    // If the client already disconnected, the receiver has been dropped and
+    // `tx.send` will return Err — that is expected and fine.
+    let _ = tx.send(response);
+}
+
+/// Inner workhorse: send the request upstream, handle timeout / error, decompress,
+/// record the session, and return the response to forward to the client.
+async fn run_upstream<S>(
+    runtime: &Arc<ProxyRuntime<S>>,
+    upstream_request: Request<ProxyBody>,
+    meta: RequestMeta,
+) -> Response<ProxyBody>
+where
+    S: SessionStore + 'static,
+{
+    let RequestMeta {
+        id: request_id,
+        started_at,
+        client_addr,
+        scheme,
+        method,
+        host,
+        port,
+        path,
+        request_headers,
+        request_body_preview,
+        content_encoding,
+    } = meta;
+
+    // --- upstream request with timeout ---
+    let response_result =
+        tokio::time::timeout(UPSTREAM_RESPONSE_TIMEOUT, runtime.client.request(upstream_request))
+            .await;
+
+    let response_result = match response_result {
+        Ok(inner) => inner,
+        Err(_elapsed) => {
+            let description = format!(
+                "upstream timed out after {}s (no response received)",
+                UPSTREAM_RESPONSE_TIMEOUT.as_secs()
+            );
+            runtime.record_session(Session {
+                id: request_id,
+                started_at: rfc3339_now(),
+                duration_ms: Some(started_at.elapsed().as_millis()),
+                client_addr: client_addr.to_string(),
+                scheme,
+                method,
+                host,
+                port,
+                path,
+                status_code: None,
+                request_headers,
+                request_body_preview,
+                response_headers: vec![],
+                response_body_preview: empty_body_preview(),
+                error: Some(description.clone()),
+            });
+            return web::response(
+                StatusCode::GATEWAY_TIMEOUT,
+                "text/plain; charset=utf-8",
+                format!("proxy error: {description}"),
+            )
+            .unwrap_or_else(|_| gateway_error_response());
+        }
+    };
+
+    match response_result {
+        Ok(response) => {
+            let status = response.status();
+            let response_headers_raw = headers_to_vec(response.headers());
+
+            // --- response body with timeout ---
+            let body_result =
+                tokio::time::timeout(UPSTREAM_BODY_TIMEOUT, response.into_body().collect()).await;
+            let wire_bytes = match body_result {
+                Ok(Ok(collected)) => collected.to_bytes(),
+                Ok(Err(e)) => {
+                    let description = describe_error_chain(&e);
+                    runtime.record_session(Session {
+                        id: request_id,
+                        started_at: rfc3339_now(),
+                        duration_ms: Some(started_at.elapsed().as_millis()),
+                        client_addr: client_addr.to_string(),
+                        scheme,
+                        method,
+                        host,
+                        port,
+                        path,
+                        status_code: Some(status.as_u16()),
+                        request_headers,
+                        request_body_preview,
+                        response_headers: vec![],
+                        response_body_preview: empty_body_preview(),
+                        error: Some(description.clone()),
+                    });
+                    return web::response(
+                        StatusCode::BAD_GATEWAY,
+                        "text/plain; charset=utf-8",
+                        format!("proxy error: {description}"),
+                    )
+                    .unwrap_or_else(|_| gateway_error_response());
+                }
+                Err(_elapsed) => {
+                    let description = format!(
+                        "upstream timed out after {}s (reading response body)",
+                        UPSTREAM_BODY_TIMEOUT.as_secs()
+                    );
+                    runtime.record_session(Session {
+                        id: request_id,
+                        started_at: rfc3339_now(),
+                        duration_ms: Some(started_at.elapsed().as_millis()),
+                        client_addr: client_addr.to_string(),
+                        scheme,
+                        method,
+                        host,
+                        port,
+                        path,
+                        status_code: Some(status.as_u16()),
+                        request_headers,
+                        request_body_preview,
+                        response_headers: vec![],
+                        response_body_preview: empty_body_preview(),
+                        error: Some(description.clone()),
+                    });
+                    return web::response(
+                        StatusCode::GATEWAY_TIMEOUT,
+                        "text/plain; charset=utf-8",
+                        format!("proxy error: {description}"),
+                    )
+                    .unwrap_or_else(|_| gateway_error_response());
+                }
+            };
+
+            // Decompress the response body for storage and forwarding.
+            let response_bytes = decompress_body(&wire_bytes, content_encoding.as_deref())
+                .unwrap_or_else(|_| wire_bytes.clone());
+
+            // Strip Content-Encoding (body is now decoded) and Content-Length
+            // (will be re-added below with the correct decompressed size).
+            let response_headers: Vec<_> = response_headers_raw
+                .into_iter()
+                .filter(|h| {
+                    !h.name.eq_ignore_ascii_case("content-encoding")
+                        && !h.name.eq_ignore_ascii_case("content-length")
+                })
+                .collect();
+
+            let response_body_preview =
+                preview_body(&response_bytes, runtime.config.max_body_bytes);
+
+            runtime.record_session(Session {
+                id: request_id,
+                started_at: rfc3339_now(),
+                duration_ms: Some(started_at.elapsed().as_millis()),
+                client_addr: client_addr.to_string(),
+                scheme,
+                method,
+                host,
+                port,
+                path,
+                status_code: Some(status.as_u16()),
+                request_headers,
+                request_body_preview,
+                response_headers: response_headers.clone(),
+                response_body_preview,
+                error: None,
+            });
+
+            let mut builder = Response::builder().status(status);
+            for header in &response_headers {
+                builder = builder.header(&header.name, &header.value);
+            }
+            builder = builder.header(
+                http::header::CONTENT_LENGTH,
+                response_bytes.len().to_string(),
+            );
+            builder
+                .body(crate::proxy_body::fixed(response_bytes))
+                .unwrap_or_else(|_| gateway_error_response())
+        }
+        Err(error) => {
+            let description = describe_error_chain(&error);
+            runtime.record_session(Session {
+                id: request_id,
+                started_at: rfc3339_now(),
+                duration_ms: Some(started_at.elapsed().as_millis()),
+                client_addr: client_addr.to_string(),
+                scheme,
+                method,
+                host,
+                port,
+                path,
+                status_code: None,
+                request_headers,
+                request_body_preview,
+                response_headers: vec![],
+                response_body_preview: empty_body_preview(),
+                error: Some(description.clone()),
+            });
+
+            web::response(
+                StatusCode::BAD_GATEWAY,
+                "text/plain; charset=utf-8",
+                format!("proxy error: {description}"),
+            )
+            .unwrap_or_else(|_| gateway_error_response())
+        }
+    }
+}
+
+fn empty_body_preview() -> BodyPreview {
+    BodyPreview {
+        size: 0,
+        truncated: false,
+        is_binary: false,
+        summary: "empty".to_string(),
+        text: String::new(),
+    }
+}
+
+fn gateway_error_response() -> Response<ProxyBody> {
+    Response::builder()
+        .status(StatusCode::BAD_GATEWAY)
+        .body(crate::proxy_body::empty())
+        .expect("static response is always valid")
+}
+
 pub(crate) async fn forward_request<S>(
     runtime: &Arc<ProxyRuntime<S>>,
     request: Request<Incoming>,
@@ -111,6 +371,8 @@ where
     let started_at = Instant::now();
     let request_id = Uuid::new_v4().to_string();
 
+    // Read the request body while still connected to the client.
+    // Everything after this point is spawned independently.
     let (parts, body) = request.into_parts();
     let request_bytes = body.collect().await?.to_bytes();
 
@@ -128,6 +390,12 @@ where
     let request_headers = headers_to_vec(&parts.headers);
     let request_body_preview = preview_body(&request_bytes, runtime.config.max_body_bytes);
 
+    let content_encoding = parts
+        .headers
+        .get(http::header::CONTENT_ENCODING)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_ascii_lowercase());
+
     let mut builder = Request::builder()
         .method(parts.method.clone())
         .uri(upstream_uri)
@@ -140,188 +408,30 @@ where
     builder = builder.header(HOST, host_header(&host, port, &scheme));
     let upstream_request = builder.body(crate::proxy_body::fixed(request_bytes.clone()))?;
 
-    // --- upstream request with timeout ---
-    let response_result =
-        tokio::time::timeout(UPSTREAM_RESPONSE_TIMEOUT, runtime.client.request(upstream_request))
-            .await;
-
-    // Flatten the outer timeout layer so the match below only deals with
-    // Ok(response) vs Err(hyper_error), sharing the same error-recording logic.
-    let response_result = match response_result {
-        Ok(inner) => inner,
-        Err(_elapsed) => {
-            let description = format!(
-                "upstream timed out after {}s (no response received)",
-                UPSTREAM_RESPONSE_TIMEOUT.as_secs()
-            );
-            runtime.record_session(Session {
-                id: request_id,
-                started_at: rfc3339_now(),
-                duration_ms: Some(started_at.elapsed().as_millis()),
-                client_addr: client_addr.to_string(),
-                scheme,
-                method: parts.method.as_str().to_string(),
-                host,
-                port,
-                path,
-                status_code: None,
-                request_headers,
-                request_body_preview,
-                response_headers: vec![],
-                response_body_preview: BodyPreview {
-                    size: 0,
-                    truncated: false,
-                    is_binary: false,
-                    summary: "empty".to_string(),
-                    text: String::new(),
-                },
-                error: Some(description.clone()),
-            });
-            return web::response(
-                StatusCode::GATEWAY_TIMEOUT,
-                "text/plain; charset=utf-8",
-                format!("proxy error: {description}"),
-            );
-        }
+    let meta = RequestMeta {
+        id: request_id,
+        started_at,
+        client_addr,
+        scheme,
+        method: parts.method.as_str().to_string(),
+        host,
+        port,
+        path,
+        request_headers,
+        request_body_preview,
+        content_encoding,
     };
 
-    match response_result {
-        Ok(response) => {
-            let status = response.status();
-            let response_headers_raw = headers_to_vec(response.headers());
+    // Spawn the upstream round-trip and session recording in an independent
+    // task. This task is NOT tied to the client connection — even if the
+    // phone drops the connection before the server responds, the task keeps
+    // running and the session is always recorded.
+    let (tx, rx) = oneshot::channel();
+    tokio::spawn(do_upstream_and_record(Arc::clone(runtime), upstream_request, meta, tx));
 
-            // Detect content-encoding before consuming the response.
-            let content_encoding = response
-                .headers()
-                .get(http::header::CONTENT_ENCODING)
-                .and_then(|v| v.to_str().ok())
-                .map(|s| s.to_ascii_lowercase());
-
-            // --- response body with timeout ---
-            let body_result =
-                tokio::time::timeout(UPSTREAM_BODY_TIMEOUT, response.into_body().collect()).await;
-            let wire_bytes = match body_result {
-                Ok(Ok(collected)) => collected.to_bytes(),
-                Ok(Err(e)) => return Err(e.into()),
-                Err(_elapsed) => {
-                    let description = format!(
-                        "upstream timed out after {}s (reading response body)",
-                        UPSTREAM_BODY_TIMEOUT.as_secs()
-                    );
-                    runtime.record_session(Session {
-                        id: request_id,
-                        started_at: rfc3339_now(),
-                        duration_ms: Some(started_at.elapsed().as_millis()),
-                        client_addr: client_addr.to_string(),
-                        scheme,
-                        method: parts.method.as_str().to_string(),
-                        host,
-                        port,
-                        path,
-                        status_code: Some(status.as_u16()),
-                        request_headers,
-                        request_body_preview,
-                        response_headers: vec![],
-                        response_body_preview: BodyPreview {
-                            size: 0,
-                            truncated: false,
-                            is_binary: false,
-                            summary: "empty".to_string(),
-                            text: String::new(),
-                        },
-                        error: Some(description.clone()),
-                    });
-                    return web::response(
-                        StatusCode::GATEWAY_TIMEOUT,
-                        "text/plain; charset=utf-8",
-                        format!("proxy error: {description}"),
-                    );
-                }
-            };
-
-            // Decompress the response body for storage and forwarding.
-            // We are already the MITM; decompressing here lets the WebUI
-            // show readable text instead of binary hex, and spares the client
-            // from having to handle compression on the other side of the
-            // tunnel (we strip the Content-Encoding header below).
-            let response_bytes = decompress_body(&wire_bytes, content_encoding.as_deref())
-                .unwrap_or_else(|_| wire_bytes.clone());
-
-            // Build the stored header list without Content-Encoding (the body
-            // we forward is already decompressed) and with an updated
-            // Content-Length.
-            let response_headers: Vec<_> = response_headers_raw
-                .into_iter()
-                .filter(|h| {
-                    !h.name.eq_ignore_ascii_case("content-encoding")
-                        && !h.name.eq_ignore_ascii_case("content-length")
-                })
-                .collect();
-
-            let response_body_preview =
-                preview_body(&response_bytes, runtime.config.max_body_bytes);
-
-            runtime.record_session(Session {
-                id: request_id,
-                started_at: rfc3339_now(),
-                duration_ms: Some(started_at.elapsed().as_millis()),
-                client_addr: client_addr.to_string(),
-                scheme,
-                method: parts.method.as_str().to_string(),
-                host,
-                port,
-                path,
-                status_code: Some(status.as_u16()),
-                request_headers,
-                request_body_preview,
-                response_headers: response_headers.clone(),
-                response_body_preview,
-                error: None,
-            });
-
-            let mut builder = Response::builder().status(status);
-            for header in &response_headers {
-                builder = builder.header(&header.name, &header.value);
-            }
-            builder = builder.header(
-                http::header::CONTENT_LENGTH,
-                response_bytes.len().to_string(),
-            );
-            Ok(builder.body(crate::proxy_body::fixed(response_bytes))?)
-        }
-        Err(error) => {
-            let description = describe_error_chain(&error);
-            runtime.record_session(Session {
-                id: request_id,
-                started_at: rfc3339_now(),
-                duration_ms: Some(started_at.elapsed().as_millis()),
-                client_addr: client_addr.to_string(),
-                scheme,
-                method: parts.method.as_str().to_string(),
-                host,
-                port,
-                path,
-                status_code: None,
-                request_headers,
-                request_body_preview,
-                response_headers: vec![],
-                response_body_preview: BodyPreview {
-                    size: 0,
-                    truncated: false,
-                    is_binary: false,
-                    summary: "empty".to_string(),
-                    text: String::new(),
-                },
-                error: Some(description.clone()),
-            });
-
-            web::response(
-                StatusCode::BAD_GATEWAY,
-                "text/plain; charset=utf-8",
-                format!("proxy error: {description}"),
-            )
-        }
-    }
+    // Await the response via the channel. If the client disconnects and hyper
+    // cancels this future, the `rx` is dropped but the spawned task continues.
+    Ok(rx.await.unwrap_or_else(|_| gateway_error_response()))
 }
 
 #[cfg(test)]
