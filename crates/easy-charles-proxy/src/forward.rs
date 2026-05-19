@@ -1,6 +1,7 @@
 //! Forwards a captured request to its real upstream and records the
 //! request/response pair as a [`Session`].
 
+use std::io::Read as _;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -28,6 +29,28 @@ use crate::util::{
 };
 use crate::web;
 use crate::ProxyBody;
+
+/// Decompress `data` according to the `Content-Encoding` value.
+///
+/// Supports `gzip`, `x-gzip`, and `deflate`. Any other encoding (including
+/// `br` / `zstd`) is returned as-is; the caller falls back to the raw bytes.
+fn decompress_body(data: &[u8], encoding: Option<&str>) -> std::io::Result<bytes::Bytes> {
+    match encoding {
+        Some(enc) if enc == "gzip" || enc == "x-gzip" => {
+            let mut decoder = flate2::read::GzDecoder::new(data);
+            let mut out = Vec::new();
+            decoder.read_to_end(&mut out)?;
+            Ok(bytes::Bytes::from(out))
+        }
+        Some("deflate") => {
+            let mut decoder = flate2::read::DeflateDecoder::new(data);
+            let mut out = Vec::new();
+            decoder.read_to_end(&mut out)?;
+            Ok(bytes::Bytes::from(out))
+        }
+        _ => Ok(bytes::Bytes::copy_from_slice(data)),
+    }
+}
 
 /// Flatten an error chain into a single human-readable string.
 ///
@@ -165,12 +188,19 @@ where
     match response_result {
         Ok(response) => {
             let status = response.status();
-            let response_headers = headers_to_vec(response.headers());
+            let response_headers_raw = headers_to_vec(response.headers());
+
+            // Detect content-encoding before consuming the response.
+            let content_encoding = response
+                .headers()
+                .get(http::header::CONTENT_ENCODING)
+                .and_then(|v| v.to_str().ok())
+                .map(|s| s.to_ascii_lowercase());
 
             // --- response body with timeout ---
             let body_result =
                 tokio::time::timeout(UPSTREAM_BODY_TIMEOUT, response.into_body().collect()).await;
-            let response_bytes = match body_result {
+            let wire_bytes = match body_result {
                 Ok(Ok(collected)) => collected.to_bytes(),
                 Ok(Err(e)) => return Err(e.into()),
                 Err(_elapsed) => {
@@ -209,6 +239,25 @@ where
                 }
             };
 
+            // Decompress the response body for storage and forwarding.
+            // We are already the MITM; decompressing here lets the WebUI
+            // show readable text instead of binary hex, and spares the client
+            // from having to handle compression on the other side of the
+            // tunnel (we strip the Content-Encoding header below).
+            let response_bytes = decompress_body(&wire_bytes, content_encoding.as_deref())
+                .unwrap_or_else(|_| wire_bytes.clone());
+
+            // Build the stored header list without Content-Encoding (the body
+            // we forward is already decompressed) and with an updated
+            // Content-Length.
+            let response_headers: Vec<_> = response_headers_raw
+                .into_iter()
+                .filter(|h| {
+                    !h.name.eq_ignore_ascii_case("content-encoding")
+                        && !h.name.eq_ignore_ascii_case("content-length")
+                })
+                .collect();
+
             let response_body_preview =
                 preview_body(&response_bytes, runtime.config.max_body_bytes);
 
@@ -231,9 +280,13 @@ where
             });
 
             let mut builder = Response::builder().status(status);
-            for header in response_headers {
-                builder = builder.header(header.name, header.value);
+            for header in &response_headers {
+                builder = builder.header(&header.name, &header.value);
             }
+            builder = builder.header(
+                http::header::CONTENT_LENGTH,
+                response_bytes.len().to_string(),
+            );
             Ok(builder.body(crate::proxy_body::fixed(response_bytes))?)
         }
         Err(error) => {
