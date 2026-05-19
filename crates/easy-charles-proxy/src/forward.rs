@@ -3,7 +3,7 @@
 
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use easy_charles_core::model::{BodyPreview, Session};
@@ -13,6 +13,12 @@ use http::{Request, Response, StatusCode};
 use http_body_util::BodyExt;
 use hyper::body::Incoming;
 use uuid::Uuid;
+
+/// How long to wait for the upstream to send back the first response byte.
+const UPSTREAM_RESPONSE_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long to wait for the upstream to finish streaming the response body
+/// after the headers have arrived.
+const UPSTREAM_BODY_TIMEOUT: Duration = Duration::from_secs(30);
 
 use crate::runtime::ProxyRuntime;
 use crate::time::rfc3339_now;
@@ -111,13 +117,98 @@ where
     builder = builder.header(HOST, host_header(&host, port, &scheme));
     let upstream_request = builder.body(crate::proxy_body::fixed(request_bytes.clone()))?;
 
-    let response_result = runtime.client.request(upstream_request).await;
+    // --- upstream request with timeout ---
+    let response_result =
+        tokio::time::timeout(UPSTREAM_RESPONSE_TIMEOUT, runtime.client.request(upstream_request))
+            .await;
+
+    // Flatten the outer timeout layer so the match below only deals with
+    // Ok(response) vs Err(hyper_error), sharing the same error-recording logic.
+    let response_result = match response_result {
+        Ok(inner) => inner,
+        Err(_elapsed) => {
+            let description = format!(
+                "upstream timed out after {}s (no response received)",
+                UPSTREAM_RESPONSE_TIMEOUT.as_secs()
+            );
+            runtime.record_session(Session {
+                id: request_id,
+                started_at: rfc3339_now(),
+                duration_ms: Some(started_at.elapsed().as_millis()),
+                client_addr: client_addr.to_string(),
+                scheme,
+                method: parts.method.as_str().to_string(),
+                host,
+                port,
+                path,
+                status_code: None,
+                request_headers,
+                request_body_preview,
+                response_headers: vec![],
+                response_body_preview: BodyPreview {
+                    size: 0,
+                    truncated: false,
+                    is_binary: false,
+                    summary: "empty".to_string(),
+                    text: String::new(),
+                },
+                error: Some(description.clone()),
+            });
+            return web::response(
+                StatusCode::GATEWAY_TIMEOUT,
+                "text/plain; charset=utf-8",
+                format!("proxy error: {description}"),
+            );
+        }
+    };
 
     match response_result {
         Ok(response) => {
             let status = response.status();
             let response_headers = headers_to_vec(response.headers());
-            let response_bytes = response.into_body().collect().await?.to_bytes();
+
+            // --- response body with timeout ---
+            let body_result =
+                tokio::time::timeout(UPSTREAM_BODY_TIMEOUT, response.into_body().collect()).await;
+            let response_bytes = match body_result {
+                Ok(Ok(collected)) => collected.to_bytes(),
+                Ok(Err(e)) => return Err(e.into()),
+                Err(_elapsed) => {
+                    let description = format!(
+                        "upstream timed out after {}s (reading response body)",
+                        UPSTREAM_BODY_TIMEOUT.as_secs()
+                    );
+                    runtime.record_session(Session {
+                        id: request_id,
+                        started_at: rfc3339_now(),
+                        duration_ms: Some(started_at.elapsed().as_millis()),
+                        client_addr: client_addr.to_string(),
+                        scheme,
+                        method: parts.method.as_str().to_string(),
+                        host,
+                        port,
+                        path,
+                        status_code: Some(status.as_u16()),
+                        request_headers,
+                        request_body_preview,
+                        response_headers: vec![],
+                        response_body_preview: BodyPreview {
+                            size: 0,
+                            truncated: false,
+                            is_binary: false,
+                            summary: "empty".to_string(),
+                            text: String::new(),
+                        },
+                        error: Some(description.clone()),
+                    });
+                    return web::response(
+                        StatusCode::GATEWAY_TIMEOUT,
+                        "text/plain; charset=utf-8",
+                        format!("proxy error: {description}"),
+                    );
+                }
+            };
+
             let response_body_preview =
                 preview_body(&response_bytes, runtime.config.max_body_bytes);
 
