@@ -85,7 +85,6 @@ struct RequestMeta {
     path: String,
     request_headers: Vec<easy_charles_core::model::Header>,
     request_body_preview: BodyPreview,
-    content_encoding: Option<String>,
 }
 
 /// Perform the upstream HTTP round-trip, update the session, and send the
@@ -153,7 +152,6 @@ where
         path,
         request_headers,
         request_body_preview,
-        content_encoding,
     } = meta;
 
     // --- upstream request with timeout ---
@@ -198,6 +196,14 @@ where
         Ok(response) => {
             let status = response.status();
             let response_headers_raw = headers_to_vec(response.headers());
+
+            // Read Content-Encoding from the RESPONSE headers before consuming
+            // the body. This must happen here, not from request metadata.
+            let content_encoding = response
+                .headers()
+                .get(http::header::CONTENT_ENCODING)
+                .and_then(|v| v.to_str().ok())
+                .map(|s| s.to_ascii_lowercase());
 
             // --- response body with timeout ---
             let body_result =
@@ -413,12 +419,6 @@ where
     let request_headers = headers_to_vec(&parts.headers);
     let request_body_preview = preview_body(&request_bytes, runtime.config.max_body_bytes);
 
-    let content_encoding = parts
-        .headers
-        .get(http::header::CONTENT_ENCODING)
-        .and_then(|v| v.to_str().ok())
-        .map(|s| s.to_ascii_lowercase());
-
     let mut builder = Request::builder()
         .method(parts.method.clone())
         .uri(upstream_uri)
@@ -442,7 +442,6 @@ where
         path,
         request_headers,
         request_body_preview,
-        content_encoding,
     };
 
     // Insert a pending session immediately so the request is visible in the
