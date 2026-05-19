@@ -884,6 +884,24 @@
       toast: document.getElementById("toast"),
     };
 
+    // Clipboard helper — falls back to execCommand for plain-HTTP origins
+    // where navigator.clipboard is unavailable (non-secure context).
+    function copyText(text) {
+      if (navigator.clipboard?.writeText) {
+        return copyText(text).catch(() => execCopy(text));
+      }
+      execCopy(text);
+      return Promise.resolve();
+    }
+    function execCopy(text) {
+      const el = document.createElement('textarea');
+      el.value = text;
+      el.style.cssText = 'position:fixed;opacity:0;top:0;left:0;width:1px;height:1px';
+      document.body.appendChild(el);
+      el.focus(); el.select();
+      try { document.execCommand('copy'); } finally { document.body.removeChild(el); }
+    }
+
     function escapeHtml(value) {
       return String(value ?? "")
         .replaceAll("&", "&amp;").replaceAll("<", "&lt;")
@@ -1079,7 +1097,7 @@
         const j = btn.dataset.jact;
         if (j === 'expand')   { tree.nodes.forEach(n => { if (n.type === 'object' || n.type === 'array') n.collapsed = false; }); paint(); }
         if (j === 'collapse') { tree.nodes.forEach(n => { if ((n.type === 'object' || n.type === 'array') && n.depth > 0) n.collapsed = true; }); paint(); }
-        if (j === 'copy-all') { navigator.clipboard.writeText(JSON.stringify(parsed, null, 2)); showToast('已复制完整 JSON'); }
+        if (j === 'copy-all') { copyText(JSON.stringify(parsed, null, 2)); showToast('已复制完整 JSON'); }
         if (j === 'view-tree') { treeEl.style.display=''; rawEl.style.display='none'; container.querySelector('[data-jact="view-tree"]').setAttribute('aria-pressed','true'); container.querySelector('[data-jact="view-raw"]').setAttribute('aria-pressed','false'); }
         if (j === 'view-raw')  { treeEl.style.display='none'; rawEl.style.display=''; container.querySelector('[data-jact="view-tree"]').setAttribute('aria-pressed','false'); container.querySelector('[data-jact="view-raw"]').setAttribute('aria-pressed','true'); }
       });
@@ -1118,7 +1136,7 @@
             const text = node.type === 'string' ? node.value
                        : node.type === 'object' || node.type === 'array' ? '(complex)'
                        : String(node.value);
-            navigator.clipboard.writeText(text);
+            copyText(text);
             showToast(`已复制 ${p || '(根)'}`);
           }
         }
@@ -1587,7 +1605,7 @@
         hero.querySelector("#hero-copy")?.addEventListener("click", () => {
           const cur = state.status?.primary_address || "";
           if (!cur) return;
-          navigator.clipboard.writeText(cur);
+          copyText(cur);
           showToast(`已复制 ${cur}`);
         });
       } else {
@@ -1803,10 +1821,10 @@
         case 'mute-host': addMuteAndToast({ kind: 'host', pattern: row.dataset.host }, `屏蔽 host ${row.dataset.host}`); break;
         case 'mute-path': addMuteAndToast({ kind: 'path', pattern: row.dataset.path }, `屏蔽 path ${row.dataset.path}`); break;
         case 'copy-url':
-          if (session) { navigator.clipboard.writeText(`${session.scheme}://${session.host}:${session.port}${session.path}`); showToast('已复制 URL'); }
+          if (session) { copyText(`${session.scheme}://${session.host}:${session.port}${session.path}`); showToast('已复制 URL'); }
           break;
         case 'copy-curl':
-          if (session) loadDetailThen(id, (full) => { navigator.clipboard.writeText(sessionToCurl(full)); showToast('已复制 cURL'); });
+          if (session) loadDetailThen(id, (full) => { copyText(sessionToCurl(full)); showToast('已复制 cURL'); });
           break;
         case 'row-more':      showToast('更多菜单将在 task 11 接入'); break;
         default: console.warn('unhandled row action', act);
@@ -1930,8 +1948,8 @@
       const ctx = CTX._ctx ?? {};
       const session = state.sessions.find(s => s.id === ctx.id);
       switch (act) {
-        case 'ctx-copy-host': navigator.clipboard.writeText(ctx.host); showToast(`已复制 host`); break;
-        case 'ctx-copy-path': navigator.clipboard.writeText(ctx.path); showToast(`已复制 path`); break;
+        case 'ctx-copy-host': copyText(ctx.host); showToast(`已复制 host`); break;
+        case 'ctx-copy-path': copyText(ctx.path); showToast(`已复制 path`); break;
         case 'ctx-filter-host':   els.search.value = `host:${ctx.host}`;     state.search = els.search.value; applyFilterAndRender(); break;
         case 'ctx-filter-path':   els.search.value = `path:${ctx.path}`;     state.search = els.search.value; applyFilterAndRender(); break;
         case 'ctx-filter-method': els.search.value = `method:${ctx.method}`; state.search = els.search.value; applyFilterAndRender(); break;
@@ -1942,15 +1960,15 @@
         case 'ctx-mute-host': addMuteAndToast({ kind: 'host', pattern: ctx.host }, `屏蔽 host ${ctx.host}`); break;
         case 'ctx-mute-path': addMuteAndToast({ kind: 'path', pattern: ctx.path }, `屏蔽 path ${ctx.path}`); break;
         case 'copy-url':
-          if (session) { navigator.clipboard.writeText(`${session.scheme}://${session.host}:${session.port}${session.path}`); showToast('已复制 URL'); }
+          if (session) { copyText(`${session.scheme}://${session.host}:${session.port}${session.path}`); showToast('已复制 URL'); }
           break;
         case 'copy-curl':
-          if (session) loadDetailThen(session.id, (full) => { navigator.clipboard.writeText(sessionToCurl(full)); showToast('已复制 cURL'); });
+          if (session) loadDetailThen(session.id, (full) => { copyText(sessionToCurl(full)); showToast('已复制 cURL'); });
           break;
         case 'ctx-copy-resp':
           if (session) loadDetailThen(session.id, (full) => {
             const text = full.response_body_preview?.text ?? '';
-            navigator.clipboard.writeText(text); showToast(`已复制响应 (${text.length} 字符)`);
+            copyText(text); showToast(`已复制响应 (${text.length} 字符)`);
           });
           break;
         case 'ctx-toggle-star':
@@ -1965,7 +1983,7 @@
           } else { showToast('仅 GET 请求支持新窗口打开'); }
           break;
         case 'img-copy':
-          if (IMG_PREVIEW._url) { navigator.clipboard.writeText(IMG_PREVIEW._url); showToast('已复制 URL'); }
+          if (IMG_PREVIEW._url) { copyText(IMG_PREVIEW._url); showToast('已复制 URL'); }
           break;
         case 'clear-keep-starred':
           els.clearBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
@@ -2108,10 +2126,10 @@
     function handleDetailAction(act, session, btn) {
       switch (act) {
         case 'copy-url':
-          navigator.clipboard.writeText(`${session.scheme}://${session.host}:${session.port}${session.path}`);
+          copyText(`${session.scheme}://${session.host}:${session.port}${session.path}`);
           flashCopied(btn, '已复制 URL'); break;
         case 'copy-curl':
-          navigator.clipboard.writeText(sessionToCurl(session));
+          copyText(sessionToCurl(session));
           flashCopied(btn, '已复制 cURL'); break;
         case 'mute':
           addMuteAndToast({ kind: 'host', pattern: session.host }, `屏蔽 ${session.host}`); break;
@@ -2164,16 +2182,16 @@
       const url = `${s.scheme}://${s.host}:${s.port}${s.path}`;
       switch (act) {
         case 'more-copy-resp':
-          navigator.clipboard.writeText(s.response_body_preview?.text ?? '');
+          copyText(s.response_body_preview?.text ?? '');
           showToast(`已复制响应 (${s.response_body_preview?.text?.length ?? 0} 字符)`); break;
         case 'more-copy-curl-k':
-          navigator.clipboard.writeText(sessionToCurl(s).replace('curl ', 'curl -k '));
+          copyText(sessionToCurl(s).replace('curl ', 'curl -k '));
           showToast('已复制 cURL（含 -k）'); break;
         case 'more-copy-httpie':
-          navigator.clipboard.writeText(sessionToHttpie(s));
+          copyText(sessionToHttpie(s));
           showToast('已复制 HTTPie'); break;
         case 'more-copy-fetch':
-          navigator.clipboard.writeText(sessionToFetch(s));
+          copyText(sessionToFetch(s));
           showToast('已复制 fetch (JS)'); break;
         case 'more-open-new':
           if (s.method === 'GET') window.open(url, '_blank');
