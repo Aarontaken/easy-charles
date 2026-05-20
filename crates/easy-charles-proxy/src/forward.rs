@@ -31,10 +31,11 @@ const UPSTREAM_RESPONSE_TIMEOUT: Duration = Duration::from_secs(30);
 /// after the headers have arrived.
 const UPSTREAM_BODY_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Decompress `data` according to the `Content-Encoding` value.
+/// Decompress `data` according to the `Content-Encoding` value (WebUI preview only).
 ///
 /// Supports `gzip`, `x-gzip`, and `deflate`. Any other encoding (including
-/// `br` / `zstd`) is returned as-is; the caller falls back to the raw bytes.
+/// `br` / `zstd`) is returned as-is. The MITM client always receives the
+/// upstream wire bytes and original headers unchanged.
 fn decompress_body(data: &[u8], encoding: Option<&str>) -> std::io::Result<bytes::Bytes> {
     match encoding {
         Some(enc) if enc == "gzip" || enc == "x-gzip" => {
@@ -274,22 +275,14 @@ where
                 }
             };
 
-            // Decompress the response body for storage and forwarding.
-            let response_bytes = decompress_body(&wire_bytes, content_encoding.as_deref())
+            // Decompress only for WebUI preview. Forward the upstream wire body
+            // and headers to the phone unchanged — rewriting Content-Length while
+            // leaving Transfer-Encoding (common on chunked responses) breaks OkHttp.
+            let preview_bytes = decompress_body(&wire_bytes, content_encoding.as_deref())
                 .unwrap_or_else(|_| wire_bytes.clone());
 
-            // Strip Content-Encoding (body is now decoded) and Content-Length
-            // (will be re-added below with the correct decompressed size).
-            let response_headers: Vec<_> = response_headers_raw
-                .into_iter()
-                .filter(|h| {
-                    !h.name.eq_ignore_ascii_case("content-encoding")
-                        && !h.name.eq_ignore_ascii_case("content-length")
-                })
-                .collect();
-
             let response_body_preview =
-                preview_body(&response_bytes, runtime.config.max_body_bytes);
+                preview_body(&preview_bytes, runtime.config.max_body_bytes);
 
             runtime.update_session(Session {
                 id: request_id,
@@ -304,21 +297,17 @@ where
                 status_code: Some(status.as_u16()),
                 request_headers,
                 request_body_preview,
-                response_headers: response_headers.clone(),
+                response_headers: response_headers_raw.clone(),
                 response_body_preview,
                 error: None,
             });
 
             let mut builder = Response::builder().status(status);
-            for header in &response_headers {
+            for header in &response_headers_raw {
                 builder = builder.header(&header.name, &header.value);
             }
-            builder = builder.header(
-                http::header::CONTENT_LENGTH,
-                response_bytes.len().to_string(),
-            );
             builder
-                .body(crate::proxy_body::fixed(response_bytes))
+                .body(crate::proxy_body::fixed(wire_bytes))
                 .unwrap_or_else(|_| gateway_error_response())
         }
         Err(error) => {
