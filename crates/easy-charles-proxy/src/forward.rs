@@ -54,6 +54,34 @@ fn decompress_body(data: &[u8], encoding: Option<&str>) -> std::io::Result<bytes
     }
 }
 
+/// Split a fully-buffered upstream response into session/preview vs client parts.
+///
+/// The MITM client must receive the wire body and original headers unchanged.
+/// Only the WebUI preview is decompressed.
+struct BufferedResponseParts {
+    stored_headers: Vec<easy_charles_core::model::Header>,
+    response_body_preview: BodyPreview,
+    client_headers: Vec<easy_charles_core::model::Header>,
+    client_body: bytes::Bytes,
+}
+
+fn prepare_buffered_response(
+    response_headers_raw: Vec<easy_charles_core::model::Header>,
+    wire_bytes: bytes::Bytes,
+    content_encoding: Option<&str>,
+    max_body_bytes: usize,
+) -> BufferedResponseParts {
+    let preview_bytes = decompress_body(&wire_bytes, content_encoding)
+        .unwrap_or_else(|_| wire_bytes.clone());
+    let response_body_preview = preview_body(&preview_bytes, max_body_bytes);
+    BufferedResponseParts {
+        stored_headers: response_headers_raw.clone(),
+        response_body_preview,
+        client_headers: response_headers_raw,
+        client_body: wire_bytes,
+    }
+}
+
 /// Flatten an error chain into a single human-readable string.
 ///
 /// `hyper` (and friends) commonly wrap the real cause two or three layers
@@ -275,14 +303,12 @@ where
                 }
             };
 
-            // Decompress only for WebUI preview. Forward the upstream wire body
-            // and headers to the phone unchanged — rewriting Content-Length while
-            // leaving Transfer-Encoding (common on chunked responses) breaks OkHttp.
-            let preview_bytes = decompress_body(&wire_bytes, content_encoding.as_deref())
-                .unwrap_or_else(|_| wire_bytes.clone());
-
-            let response_body_preview =
-                preview_body(&preview_bytes, runtime.config.max_body_bytes);
+            let parts = prepare_buffered_response(
+                response_headers_raw,
+                wire_bytes,
+                content_encoding.as_deref(),
+                runtime.config.max_body_bytes,
+            );
 
             runtime.update_session(Session {
                 id: request_id,
@@ -297,17 +323,17 @@ where
                 status_code: Some(status.as_u16()),
                 request_headers,
                 request_body_preview,
-                response_headers: response_headers_raw.clone(),
-                response_body_preview,
+                response_headers: parts.stored_headers,
+                response_body_preview: parts.response_body_preview,
                 error: None,
             });
 
             let mut builder = Response::builder().status(status);
-            for header in &response_headers_raw {
+            for header in &parts.client_headers {
                 builder = builder.header(&header.name, &header.value);
             }
             builder
-                .body(crate::proxy_body::fixed(wire_bytes))
+                .body(crate::proxy_body::fixed(parts.client_body))
                 .unwrap_or_else(|_| gateway_error_response())
         }
         Err(error) => {
@@ -459,8 +485,53 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::describe_error_chain;
-    use std::io;
+    use super::{describe_error_chain, prepare_buffered_response};
+    use easy_charles_core::model::Header;
+    use flate2::write::GzEncoder;
+    use flate2::Compression;
+    use std::io::{self, Write};
+
+    fn gzip_bytes(plain: &str) -> bytes::Bytes {
+        let mut enc = GzEncoder::new(Vec::new(), Compression::default());
+        enc.write_all(plain.as_bytes()).expect("gzip write");
+        bytes::Bytes::from(enc.finish().expect("gzip finish"))
+    }
+
+    fn header(name: &str, value: &str) -> Header {
+        Header {
+            name: name.to_string(),
+            value: value.to_string(),
+        }
+    }
+
+    fn has_header<'a>(headers: &'a [Header], name: &str) -> Option<&'a str> {
+        headers
+            .iter()
+            .find(|h| h.name.eq_ignore_ascii_case(name))
+            .map(|h| h.value.as_str())
+    }
+
+    /// Regression for 0dce79d: must not strip TE / rewrite CL while forwarding.
+    #[test]
+    fn buffered_chunked_gzip_keeps_wire_body_and_original_headers_for_client() {
+        let plain = r#"{"ok":true}"#;
+        let wire = gzip_bytes(plain);
+        let headers = vec![
+            header("Transfer-Encoding", "chunked"),
+            header("Content-Encoding", "gzip"),
+            header("Content-Type", "application/json"),
+        ];
+
+        let parts = prepare_buffered_response(headers, wire.clone(), Some("gzip"), 1024 * 1024);
+
+        assert_eq!(parts.client_body, wire);
+        assert_eq!(has_header(&parts.client_headers, "Transfer-Encoding"), Some("chunked"));
+        assert_eq!(has_header(&parts.client_headers, "Content-Encoding"), Some("gzip"));
+        assert!(has_header(&parts.client_headers, "Content-Length").is_none());
+
+        assert_eq!(parts.response_body_preview.text, plain);
+        assert_eq!(has_header(&parts.stored_headers, "Transfer-Encoding"), Some("chunked"));
+    }
 
     #[test]
     fn flattens_single_error() {
