@@ -2626,9 +2626,12 @@
           const s = JSON.parse(ev.data);
           const idx = state.sessions.findIndex(e => e.id === s.id);
           if (idx >= 0) {
+            // Always update an existing row even while paused — the server
+            // state has already changed (response arrived).
             state.sessions[idx] = s;
           } else {
             // Arrived out of order (e.g. after reconnect); treat as new.
+            if (state.paused) return;
             if (!matchesServerFilter(s)) return;
             state.sessions.unshift(s);
             if (state.sessions.length > 5000) state.sessions.length = 5000;

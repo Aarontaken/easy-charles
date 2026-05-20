@@ -127,6 +127,19 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn session_updated_event_is_received_by_subscriber() {
+        let bus = EventBus::new(16);
+        let mut rx = bus.subscribe();
+
+        bus.publish(ProxyEvent::SessionUpdated(mk_summary("upd")));
+
+        match rx.recv().await.expect("got event") {
+            ProxyEvent::SessionUpdated(s) => assert_eq!(s.id, "upd"),
+            other => panic!("wrong variant: {other:?}"),
+        }
+    }
+
+    #[tokio::test]
     async fn publish_with_no_subscribers_does_not_panic() {
         let bus = EventBus::new(4);
         assert_eq!(bus.publish(ProxyEvent::SessionsCleared), 0);

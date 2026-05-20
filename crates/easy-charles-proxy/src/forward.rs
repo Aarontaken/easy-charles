@@ -76,6 +76,12 @@ fn describe_error_chain(error: &(dyn std::error::Error + 'static)) -> String {
 /// Metadata collected from the request before the upstream round-trip.
 struct RequestMeta {
     id: String,
+    /// Wall-clock time the request arrived, captured once and reused by
+    /// both the pending insert and the final update so `started_at` is
+    /// always the moment the request reached the proxy, not when it was
+    /// recorded.
+    started_at_str: String,
+    /// Monotonic clock for measuring `duration_ms`.
     started_at: Instant,
     client_addr: SocketAddr,
     scheme: String,
@@ -113,7 +119,7 @@ async fn do_upstream_and_record<S>(
 fn pending_session(meta: &RequestMeta) -> Session {
     Session {
         id: meta.id.clone(),
-        started_at: rfc3339_now(),
+        started_at: meta.started_at_str.clone(),
         duration_ms: None,
         client_addr: meta.client_addr.to_string(),
         scheme: meta.scheme.clone(),
@@ -143,6 +149,7 @@ where
 {
     let RequestMeta {
         id: request_id,
+        started_at_str,
         started_at,
         client_addr,
         scheme,
@@ -168,7 +175,7 @@ where
             );
             runtime.update_session(Session {
                 id: request_id,
-                started_at: rfc3339_now(),
+                started_at: started_at_str.clone(),
                 duration_ms: Some(started_at.elapsed().as_millis()),
                 client_addr: client_addr.to_string(),
                 scheme,
@@ -214,7 +221,7 @@ where
                     let description = describe_error_chain(&e);
                     runtime.update_session(Session {
                         id: request_id,
-                        started_at: rfc3339_now(),
+                        started_at: started_at_str.clone(),
                         duration_ms: Some(started_at.elapsed().as_millis()),
                         client_addr: client_addr.to_string(),
                         scheme,
@@ -243,7 +250,7 @@ where
                     );
                     runtime.update_session(Session {
                         id: request_id,
-                        started_at: rfc3339_now(),
+                        started_at: started_at_str.clone(),
                         duration_ms: Some(started_at.elapsed().as_millis()),
                         client_addr: client_addr.to_string(),
                         scheme,
@@ -286,7 +293,7 @@ where
 
             runtime.update_session(Session {
                 id: request_id,
-                started_at: rfc3339_now(),
+                started_at: started_at_str.clone(),
                 duration_ms: Some(started_at.elapsed().as_millis()),
                 client_addr: client_addr.to_string(),
                 scheme,
@@ -318,7 +325,7 @@ where
             let description = describe_error_chain(&error);
             runtime.update_session(Session {
                 id: request_id,
-                started_at: rfc3339_now(),
+                started_at: started_at_str.clone(),
                 duration_ms: Some(started_at.elapsed().as_millis()),
                 client_addr: client_addr.to_string(),
                 scheme,
@@ -433,6 +440,7 @@ where
 
     let meta = RequestMeta {
         id: request_id,
+        started_at_str: rfc3339_now(),
         started_at,
         client_addr,
         scheme,
