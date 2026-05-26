@@ -15,7 +15,7 @@
 //! The remaining modules ([`util`], [`addr`], [`time`]) are pure helpers
 //! that are unit tested in isolation.
 
-mod addr;
+pub mod addr;
 mod cert;
 mod clients;
 mod connect;

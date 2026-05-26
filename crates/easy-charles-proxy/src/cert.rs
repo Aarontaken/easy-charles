@@ -43,8 +43,21 @@ impl CertAuthority {
 
         fs::write(&cert_path, cert.pem())?;
         fs::write(&key_path, key.serialize_pem())?;
+        Self::restrict_private_key_permissions(&key_path)?;
 
         Self::load_existing(&cert_path, &key_path)
+    }
+
+    #[cfg(unix)]
+    fn restrict_private_key_permissions(path: &Path) -> Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+        Ok(())
+    }
+
+    #[cfg(not(unix))]
+    fn restrict_private_key_permissions(_path: &Path) -> Result<()> {
+        Ok(())
     }
 
     fn load_existing(cert_path: &Path, key_path: &Path) -> Result<Self> {

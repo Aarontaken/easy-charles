@@ -11,7 +11,7 @@ use easy_charles_core::model::{BodyPreview, Session};
 use easy_charles_core::storage::SessionStore;
 use http::header::HOST;
 use http::{Request, Response, StatusCode};
-use http_body_util::BodyExt;
+use http_body_util::{BodyExt, Limited};
 use hyper::body::Incoming;
 use tokio::sync::oneshot;
 use uuid::Uuid;
@@ -242,12 +242,20 @@ where
                 .map(|s| s.to_ascii_lowercase());
 
             // --- response body with timeout ---
-            let body_result =
-                tokio::time::timeout(UPSTREAM_BODY_TIMEOUT, response.into_body().collect()).await;
+            let wire_limit = runtime.config.max_wire_body_bytes;
+            let body_result = tokio::time::timeout(
+                UPSTREAM_BODY_TIMEOUT,
+                Limited::new(response.into_body(), wire_limit).collect(),
+            )
+            .await;
             let wire_bytes = match body_result {
                 Ok(Ok(collected)) => collected.to_bytes(),
                 Ok(Err(e)) => {
-                    let description = describe_error_chain(&e);
+                    let description = if e.to_string().contains("limit") {
+                        format!("response body exceeds {wire_limit} byte limit")
+                    } else {
+                        describe_error_chain(e.as_ref())
+                    };
                     runtime.update_session(Session {
                         id: request_id,
                         started_at: started_at_str.clone(),
@@ -425,7 +433,17 @@ where
     // Read the request body while still connected to the client.
     // Everything after this point is spawned independently.
     let (parts, body) = request.into_parts();
-    let request_bytes = body.collect().await?.to_bytes();
+    let wire_limit = runtime.config.max_wire_body_bytes;
+    let request_bytes = match Limited::new(body, wire_limit).collect().await {
+        Ok(collected) => collected.to_bytes(),
+        Err(error) => {
+            return web::response(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "text/plain; charset=utf-8",
+                format!("request body exceeds {wire_limit} byte limit: {error}"),
+            );
+        }
+    };
 
     let scheme = parts
         .uri

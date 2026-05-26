@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "easy-charles"
+name = "ec"
 path = "src/main.rs"
 
 [dependencies]

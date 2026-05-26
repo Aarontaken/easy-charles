@@ -5,7 +5,7 @@ An Android-first HTTP debugging proxy inspired by Charles, rebuilt around a smal
 ## 60-Second Android Quick Start
 
 ```bash
-cargo run --release --bin easy-charles
+cargo run --release --bin ec
 ```
 
 That's it. The proxy starts on `0.0.0.0:8888`, auto-restricts to LAN
@@ -104,11 +104,11 @@ Rust is a strong fit here because the hot path is a long-running network service
 
 What works today:
 
-- CLI zero-config entry: `easy-charles` (no args) is equivalent to
-  `easy-charles start --listen 0.0.0.0:8888`, auto-applies a LAN
-  allowlist, and opens the WebUI. Use `--no-open` to skip the browser.
-- Subcommands: `start`, `cert export`, `sessions list/show/export`
-  (JSON & HAR).
+- CLI zero-config entry: `ec` (no args) starts phone capture on
+  `0.0.0.0:8888`, auto-applies a LAN allowlist, and opens the WebUI.
+  Use `--no-open` to skip the browser.
+- Short commands: `ec ls`, `ec show --id …`, `ec clear`, `ec dev`,
+  `ec cert --out ca.pem`, `ec export --out capture.har`.
 - `start --upstream-proxy HOST:PORT` forwards every captured request
   through an upstream HTTP proxy via CONNECT tunnel — useful when your
   system is already behind ClashX/Surge/V2Ray and you still want to
@@ -172,7 +172,7 @@ exit code, and avoids prompts.
 ### Boot the daemon and wait for readiness
 
 ```bash
-easy-charles start --no-open --listen 127.0.0.1:8888 \
+ec start --no-open --listen 127.0.0.1:8888 \
     --ready-file /tmp/easy-charles.ready &
 while [ ! -f /tmp/easy-charles.ready ]; do sleep 0.1; done
 cat /tmp/easy-charles.ready
@@ -192,12 +192,12 @@ rather than silently leaving the agent waiting forever.
 ### Probe / introspect / list / clear (all support `--json`)
 
 ```bash
-easy-charles check                            # exit 0 if reachable, 2 if not
-easy-charles status   --json                  # primary address, cert URL, allowlist, loopback flag
-easy-charles devices  list   --json           # phones / mac apps that have connected
-easy-charles sessions list   --json           # captured HTTP sessions, with optional filters
-easy-charles sessions show   --id <id> --json # full request/response for one session
-easy-charles sessions clear                   # drop all captured sessions
+ec check                            # exit 0 if reachable, 2 if not
+ec status   --json                  # primary address, cert URL, allowlist, loopback flag
+ec dev      --json                  # phones / mac apps that have connected
+ec ls       --json                  # captured HTTP sessions, with optional filters
+ec show --id <id> --json            # full request/response for one session
+ec clear                            # drop all captured sessions
 ```
 
 Every read command accepts `--server HOST:PORT` (default `127.0.0.1:8888`)

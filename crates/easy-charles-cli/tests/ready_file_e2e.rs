@@ -11,7 +11,7 @@ fn pick_port() -> u16 {
 
 #[test]
 fn start_with_ready_file_writes_payload_atomically() {
-    let bin = env!("CARGO_BIN_EXE_easy-charles");
+    let bin = env!("CARGO_BIN_EXE_ec");
     let dir = tempfile::tempdir().expect("tempdir");
     let ready = dir.path().join("ready.json");
     let port = pick_port();

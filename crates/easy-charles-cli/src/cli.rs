@@ -1,64 +1,102 @@
 use std::path::PathBuf;
 
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{Args, Parser, Subcommand, ValueEnum};
+
+/// Shared flags for starting the capture proxy.
+#[derive(Debug, Args, Clone)]
+pub struct RunArgs {
+    #[arg(long, default_value = "0.0.0.0:8888")]
+    pub listen: String,
+    /// Forward outbound traffic through an upstream HTTP proxy
+    /// (e.g. ClashX / Surge). Accepts host:port or http://host:port.
+    #[arg(long, value_name = "HOST:PORT")]
+    pub upstream_proxy: Option<String>,
+    /// Only accept proxied traffic from clients matching these rules.
+    /// Repeatable. Defaults to `lan` when listening on a LAN address.
+    #[arg(long = "allow-client", value_name = "SPEC")]
+    pub allow_client: Vec<String>,
+    /// Do NOT open the WebUI in the default browser after startup.
+    #[arg(long = "no-open", default_value_t = false)]
+    pub no_open: bool,
+    /// Atomically write a JSON readiness payload to PATH once bound.
+    #[arg(long, value_name = "PATH")]
+    pub ready_file: Option<PathBuf>,
+}
 
 #[derive(Debug, Parser)]
-#[command(name = "easy-charles")]
-#[command(about = "A small Android-first debugging proxy")]
+#[command(name = "ec", about = "Phone-first HTTP capture proxy")]
+#[command(args_conflicts_with_subcommands = true)]
 pub struct Cli {
+    #[command(flatten)]
+    pub run: RunArgs,
+
     #[command(subcommand)]
     pub command: Option<Command>,
 }
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    Start {
-        #[arg(long, default_value = "0.0.0.0:8888")]
-        listen: String,
-        /// Forward outbound traffic through an upstream HTTP proxy
-        /// (e.g. ClashX / Surge). Accepts host:port or http://host:port.
-        /// When set, we send every captured request through the upstream
-        /// using HTTP CONNECT, so DNS + routing are delegated to it.
-        #[arg(long, value_name = "HOST:PORT")]
-        upstream_proxy: Option<String>,
-        /// Only accept proxied (CONNECT/HTTP) traffic from clients whose
-        /// IP matches at least one of these rules. Repeatable.
-        ///
-        /// Each rule is one of:
-        ///   IP        e.g. 192.168.31.42 or ::1
-        ///   CIDR      e.g. 192.168.31.0/24
-        ///   lan       any RFC1918 LAN address (10/8, 172.16/12, 192.168/16)
-        ///   loopback  127.0.0.1 / ::1
-        ///
-        /// The local web UI (/app, /cert, /__easy_charles_api) is always
-        /// reachable regardless of this filter, so you can't lock yourself
-        /// out. Typical Android-only setup:
-        ///   --listen 0.0.0.0:8888 --allow-client lan
-        #[arg(long = "allow-client", value_name = "SPEC")]
-        allow_client: Vec<String>,
-        /// Do NOT open the WebUI in the default browser after startup.
-        #[arg(long = "no-open", default_value_t = false)]
-        no_open: bool,
-        /// Atomically write a small JSON payload to this path once the proxy
-        /// is bound and ready to serve traffic. Useful for agent automation:
-        /// poll this file's existence to know when the daemon is ready.
-        /// The file is written via a tmp+rename so partial reads are impossible.
-        /// Schema: { "primary_address": "host:port", "listen": "host:port",
-        ///           "cert_url": "http://host:port/cert", "pid": <u32> }
-        #[arg(long, value_name = "PATH")]
-        ready_file: Option<PathBuf>,
+    /// Start proxy for phone capture (same as running `ec` with no args)
+    #[command(visible_alias = "start")]
+    Run {
+        #[command(flatten)]
+        run: RunArgs,
     },
+    /// List captured HTTP sessions
+    #[command(name = "ls", visible_aliases = ["list"])]
+    Ls {
+        #[arg(long, default_value = "127.0.0.1:8888")]
+        server: String,
+        #[arg(long, help = "Filter by host substring (case-insensitive)")]
+        host: Option<String>,
+        #[arg(long, help = "Filter by HTTP method, e.g. GET")]
+        method: Option<String>,
+        #[arg(long, help = "Filter by exact response status code")]
+        status: Option<u16>,
+        #[arg(long, help = "Filter by request path substring")]
+        path: Option<String>,
+        #[arg(long, help = "Emit machine-readable JSON instead of a table")]
+        json: bool,
+    },
+    /// Show one captured session
+    Show {
+        #[arg(long)]
+        id: String,
+        #[arg(long, default_value = "127.0.0.1:8888")]
+        server: String,
+        #[arg(long, help = "Emit machine-readable JSON instead of a table")]
+        json: bool,
+    },
+    /// Clear all captured sessions
+    Clear {
+        #[arg(long, default_value = "127.0.0.1:8888")]
+        server: String,
+        #[arg(long, help = "Emit machine-readable JSON instead of a human message")]
+        json: bool,
+    },
+    /// List connected phones / devices
+    #[command(name = "dev")]
+    Dev {
+        #[arg(long, default_value = "127.0.0.1:8888")]
+        server: String,
+        #[arg(long, help = "Emit machine-readable JSON instead of a table")]
+        json: bool,
+    },
+    /// Export the local CA certificate (install on phone)
     Cert {
+        #[arg(long)]
+        out: Option<PathBuf>,
         #[command(subcommand)]
-        command: CertCommand,
+        command: Option<CertCommand>,
     },
-    Sessions {
-        #[command(subcommand)]
-        command: SessionsCommand,
-    },
-    Devices {
-        #[command(subcommand)]
-        command: DevicesCommand,
+    /// Export captured sessions to a file
+    Export {
+        #[arg(long, value_enum, default_value = "json")]
+        format: ExportFormat,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long, default_value = "127.0.0.1:8888")]
+        server: String,
     },
     Status {
         #[arg(long, default_value = "127.0.0.1:8888")]
@@ -75,6 +113,18 @@ pub enum Command {
         )]
         json: bool,
     },
+    /// Deprecated alias — use `ec ls` instead
+    #[command(hide = true)]
+    Sessions {
+        #[command(subcommand)]
+        command: SessionsCommand,
+    },
+    /// Deprecated alias — use `ec dev` instead
+    #[command(hide = true)]
+    Devices {
+        #[command(subcommand)]
+        command: DevicesCommand,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -90,15 +140,15 @@ pub enum SessionsCommand {
     List {
         #[arg(long, default_value = "127.0.0.1:8888")]
         server: String,
-        #[arg(long, help = "Filter by host substring (case-insensitive)")]
+        #[arg(long)]
         host: Option<String>,
-        #[arg(long, help = "Filter by HTTP method, e.g. GET")]
+        #[arg(long)]
         method: Option<String>,
-        #[arg(long, help = "Filter by exact response status code")]
+        #[arg(long)]
         status: Option<u16>,
-        #[arg(long, help = "Filter by request path substring")]
+        #[arg(long)]
         path: Option<String>,
-        #[arg(long, help = "Emit machine-readable JSON instead of a table")]
+        #[arg(long)]
         json: bool,
     },
     Show {
@@ -106,13 +156,13 @@ pub enum SessionsCommand {
         id: String,
         #[arg(long, default_value = "127.0.0.1:8888")]
         server: String,
-        #[arg(long, help = "Emit machine-readable JSON instead of a table")]
+        #[arg(long)]
         json: bool,
     },
     Clear {
         #[arg(long, default_value = "127.0.0.1:8888")]
         server: String,
-        #[arg(long, help = "Emit machine-readable JSON instead of a human message")]
+        #[arg(long)]
         json: bool,
     },
     Export {
@@ -122,6 +172,16 @@ pub enum SessionsCommand {
         out: PathBuf,
         #[arg(long, default_value = "127.0.0.1:8888")]
         server: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum DevicesCommand {
+    List {
+        #[arg(long, default_value = "127.0.0.1:8888")]
+        server: String,
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -140,12 +200,11 @@ impl ExportFormat {
     }
 }
 
-#[derive(Debug, Subcommand)]
-pub enum DevicesCommand {
-    List {
-        #[arg(long, default_value = "127.0.0.1:8888")]
-        server: String,
-        #[arg(long, help = "Emit machine-readable JSON instead of a table")]
-        json: bool,
-    },
+impl CertCommand {
+    pub fn resolve_out(out: Option<PathBuf>, command: Option<CertCommand>) -> Option<PathBuf> {
+        out.or(match command {
+            Some(CertCommand::Export { out }) => Some(out),
+            None => None,
+        })
+    }
 }

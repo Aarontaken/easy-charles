@@ -6,7 +6,7 @@ use hyper_util::rt::TokioExecutor;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {
-    #[error("could not reach easy-charles daemon at {server}: {source}")]
+    #[error("could not reach ec daemon at {server}: {source}")]
     Unreachable {
         server: String,
         #[source]

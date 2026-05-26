@@ -45,11 +45,7 @@ where
         .authority()
         .map(|value| value.as_str().to_string())
         .ok_or_else(|| anyhow!("CONNECT request missing authority"))?;
-    let host = authority
-        .split(':')
-        .next()
-        .ok_or_else(|| anyhow!("CONNECT request missing host"))?
-        .to_string();
+    let host = crate::util::parse_connect_host(&authority)?;
 
     if !runtime.is_forward_allowed(client_addr.ip()) {
         if runtime.note_denied_client(client_addr.ip()) {

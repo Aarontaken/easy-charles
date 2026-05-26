@@ -12,10 +12,11 @@ use clap::Parser;
 use easy_charles_core::config::{ClientMatcher, ProxyConfig, UpstreamProxyConfig};
 use easy_charles_core::model::{Session, SessionSummary};
 use easy_charles_core::storage::MemorySessionStore;
+use easy_charles_proxy::addr::{detected_lan_endpoints, pick_primary_address, phone_proxy_addresses};
 use easy_charles_proxy::ProxyRuntime;
 use rustls::crypto::ring;
 
-use crate::cli::{CertCommand, Cli, Command, SessionsCommand};
+use crate::cli::{CertCommand, Cli, Command, ExportFormat, SessionsCommand};
 use crate::client::{fetch_json, fetch_text, url_encode};
 
 #[tokio::main]
@@ -28,7 +29,6 @@ async fn main() -> std::process::ExitCode {
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
         Err(error) => {
-            // Let clap write its own pretty message (help / version / error) to stdout/stderr.
             let _ = error.print();
             let code = match error.kind() {
                 clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayVersion => 0,
@@ -37,30 +37,58 @@ async fn main() -> std::process::ExitCode {
             return std::process::ExitCode::from(code);
         }
     };
-    let command = cli.command.unwrap_or(Command::Start {
-        listen: "0.0.0.0:8888".to_string(),
-        upstream_proxy: None,
-        allow_client: Vec::new(),
-        no_open: false,
-        ready_file: None,
-    });
-
-    let result: Result<(), exit::CliError> = match command {
-        Command::Start {
-            listen,
-            upstream_proxy,
-            allow_client,
-            no_open,
-            ready_file,
-        } => start_command(listen, upstream_proxy, allow_client, no_open, ready_file)
-            .await
-            .map_err(Into::into),
-        Command::Cert { command } => cert_command(command).map_err(Into::into),
-        Command::Sessions { command } => sessions_command(command).await,
-        Command::Devices { command } => devices_command(command).await,
-        Command::Status { server, json } => status_command(server, json).await,
-        Command::Check { server, json } => check_command(server, json).await,
+    let run_args = match cli.command {
+        None => cli.run,
+        Some(Command::Run { run }) => run,
+        Some(other) => {
+            let result: Result<(), exit::CliError> = match other {
+                Command::Ls {
+                    server,
+                    host,
+                    method,
+                    status,
+                    path,
+                    json,
+                } => sessions_list(server, host, method, status, path, json).await,
+                Command::Show { id, server, json } => sessions_show(id, server, json).await,
+                Command::Clear { server, json } => sessions_clear(server, json).await,
+                Command::Dev { server, json } => devices_list(server, json).await,
+                Command::Cert { out, command } => {
+                    let Some(path) = CertCommand::resolve_out(out, command) else {
+                        return std::process::ExitCode::from(exit::ExitCode::Usage.into_raw());
+                    };
+                    cert_export(path).map_err(Into::into)
+                }
+                Command::Export {
+                    format,
+                    out,
+                    server,
+                } => sessions_export(format, out, server).await,
+                Command::Status { server, json } => status_command(server, json).await,
+                Command::Check { server, json } => check_command(server, json).await,
+                Command::Sessions { command } => legacy_sessions_command(command).await,
+                Command::Devices { command } => legacy_devices_command(command).await,
+                Command::Run { .. } => unreachable!(),
+            };
+            return match result {
+                Ok(()) => std::process::ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("error: {error:#}");
+                    std::process::ExitCode::from(error.exit_code().into_raw())
+                }
+            };
+        }
     };
+
+    let result = start_command(
+        run_args.listen,
+        run_args.upstream_proxy,
+        run_args.allow_client,
+        run_args.no_open,
+        run_args.ready_file,
+    )
+    .await
+    .map_err(Into::<exit::CliError>::into);
 
     match result {
         Ok(()) => std::process::ExitCode::SUCCESS,
@@ -87,11 +115,6 @@ async fn start_command(
         .map(|raw| ClientMatcher::parse(raw).map_err(|error| anyhow!(error)))
         .collect::<Result<Vec<_>>>()?;
 
-    // Friendly default: when the proxy listens on a LAN-reachable address but
-    // the user didn't pass --allow-client, restrict it to RFC1918 LAN clients
-    // automatically. The local web UI bypass still applies, so the operator
-    // never locks themselves out, and Mac-side noise stops drowning the
-    // session list.
     let auto_lan =
         client_allowlist.is_empty() && !easy_charles_core::config::is_listen_loopback_only(&listen);
     let client_allowlist = if auto_lan {
@@ -109,65 +132,64 @@ async fn start_command(
     let store = Arc::new(MemorySessionStore::new(config.max_sessions));
     let runtime = ProxyRuntime::new(config, store)?;
     let suggested = runtime.suggested_bind_addresses();
-    let lan_hint = if runtime.is_loopback_only() {
-        runtime.detected_lan_endpoints()
+    let phone_addrs = phone_proxy_addresses(&listen);
+    let primary = pick_primary_address(&suggested);
+    let loopback_only = runtime.is_loopback_only();
+    let lan_hint = if loopback_only {
+        detected_lan_endpoints(parse_listen_port(&listen))
     } else {
         Vec::new()
     };
-    let allowlist_summary = runtime.client_allowlist_summary();
 
-    println!("easy-charles listening on {listen}");
+    println!("ec · phone capture on {listen}");
     if let Some(upstream) = &upstream_proxy {
-        println!(
-            "forwarding outbound traffic through upstream proxy: {}",
-            upstream.addr()
-        );
+        println!("upstream proxy: {}", upstream.addr());
     }
 
-    if !allowlist_summary.is_empty() {
-        let label = if auto_lan {
-            "automatically restricting to LAN clients (override with --allow-client):"
-        } else {
-            "only forwarding traffic from clients matching:"
-        };
-        println!("{label}");
-        for rule in &allowlist_summary {
-            println!("  - {rule}");
+    if loopback_only {
+        println!();
+        println!("web UI (this Mac only) → http://127.0.0.1:{}/app", parse_listen_port(&listen));
+        if !lan_hint.is_empty() {
+            println!();
+            println!(
+                "tip: phones cannot reach loopback. Restart with --listen 0.0.0.0:{} then use:",
+                parse_listen_port(&listen)
+            );
+            for addr in &lan_hint {
+                println!("  {addr}");
+            }
         }
-    }
-
-    match suggested.as_slice() {
-        [] => {}
-        [single] => println!("proxy address: {single}"),
-        many => {
-            println!("proxy addresses:");
-            for addr in many {
-                println!("  - {addr}");
+    } else {
+        match phone_addrs.as_slice() {
+            [] => {
+                println!();
+                println!("warning: no LAN address detected — check Wi-Fi/Ethernet");
+            }
+            [single] => {
+                println!();
+                println!("phone Wi-Fi proxy → {single}");
+                if let Some(p) = &primary {
+                    println!("web UI (QR + traffic) → http://{p}/app");
+                }
+            }
+            many => {
+                println!();
+                println!("phone Wi-Fi proxy (pick one on your LAN):");
+                for addr in many {
+                    println!("  {addr}");
+                }
+                if let Some(p) = &primary {
+                    println!("web UI (QR + traffic) → http://{p}/app");
+                }
             }
         }
     }
 
-    if let Some(primary) = suggested.first() {
-        println!("web ui:       http://{primary}/app");
-        println!("setup page:   http://{primary}/setup");
-        println!("certificate:  http://{primary}/cert");
-        println!("health check: http://{primary}/check");
-    }
-
-    if !lan_hint.is_empty() {
-        println!();
-        println!(
-            "tip: the proxy is bound to loopback only, so phones / other devices on \
-             your LAN can't reach it. To expose it, restart with"
-        );
-        println!("     --listen 0.0.0.0:{}", listen_port(&listen));
-        println!("then point those devices at one of:");
-        for addr in &lan_hint {
-            println!("  - {addr}");
-        }
-    }
-
-    let primary_for_browser = suggested.first().cloned();
+    let primary_for_browser = if loopback_only {
+        suggested.first().cloned()
+    } else {
+        primary.clone()
+    };
     let primary_for_ready = primary_for_browser.clone();
     let listen_for_ready = listen.clone();
     runtime
@@ -189,7 +211,7 @@ async fn start_command(
             };
             let url = format!("http://{addr}/app");
             match webbrowser::open(&url) {
-                Ok(_) => println!("opening {url} in your default browser (use --no-open to skip)"),
+                Ok(_) => println!("opening {url} (--no-open to skip)"),
                 Err(error) => eprintln!("could not open browser ({error}); visit {url} manually"),
             }
         })
@@ -225,27 +247,121 @@ fn write_ready_file(
     Ok(())
 }
 
-fn listen_port(listen: &str) -> &str {
-    listen.rsplit_once(':').map(|(_, p)| p).unwrap_or("8888")
-}
-
-fn cert_command(command: CertCommand) -> Result<()> {
-    match command {
-        CertCommand::Export { out } => {
-            let config = ProxyConfig::default();
-            let store = Arc::new(MemorySessionStore::new(config.max_sessions));
-            let runtime = ProxyRuntime::new(config, store)?;
-            if let Some(parent) = out.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            fs::write(&out, runtime.cert_pem())?;
-            println!("certificate exported to {}", out.display());
-            Ok(())
-        }
+fn parse_listen_port(listen: &str) -> u16 {
+    if let Some(rest) = listen.strip_prefix('[') {
+        return rest
+            .rsplit_once("]:")
+            .and_then(|(_, port)| port.parse().ok())
+            .unwrap_or(8888);
     }
+    listen
+        .rsplit_once(':')
+        .and_then(|(_, p)| p.parse().ok())
+        .unwrap_or(8888)
 }
 
-async fn sessions_command(command: SessionsCommand) -> Result<(), exit::CliError> {
+fn cert_export(out: PathBuf) -> Result<()> {
+    let config = ProxyConfig::default();
+    let store = Arc::new(MemorySessionStore::new(config.max_sessions));
+    let runtime = ProxyRuntime::new(config, store)?;
+    if let Some(parent) = out.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(&out, runtime.cert_pem())?;
+    println!("certificate exported to {}", out.display());
+    Ok(())
+}
+
+async fn sessions_list(
+    server: String,
+    host: Option<String>,
+    method: Option<String>,
+    status: Option<u16>,
+    path: Option<String>,
+    json: bool,
+) -> Result<(), exit::CliError> {
+    let mut params: Vec<(&str, String)> = Vec::new();
+    if let Some(host) = host {
+        params.push(("host", host));
+    }
+    if let Some(method) = method {
+        params.push(("method", method));
+    }
+    if let Some(status) = status {
+        params.push(("status", status.to_string()));
+    }
+    if let Some(path) = path {
+        params.push(("path", path));
+    }
+
+    let mut url = "/__easy_charles_api/sessions".to_string();
+    if !params.is_empty() {
+        url.push('?');
+        url.push_str(
+            &params
+                .iter()
+                .map(|(key, value)| format!("{key}={}", url_encode(value)))
+                .collect::<Vec<_>>()
+                .join("&"),
+        );
+    }
+
+    let sessions: Vec<SessionSummary> = fetch_json(&server, &url).await?;
+    let mode = if json {
+        output::OutputMode::Json
+    } else {
+        output::OutputMode::Human
+    };
+    println!("{}", output::render_sessions(&sessions, mode)?);
+    Ok(())
+}
+
+async fn sessions_show(id: String, server: String, json: bool) -> Result<(), exit::CliError> {
+    let path = format!("/__easy_charles_api/sessions/{id}");
+    let session: Session = fetch_json(&server, &path).await?;
+    let mode = if json {
+        output::OutputMode::Json
+    } else {
+        output::OutputMode::Human
+    };
+    println!("{}", output::render_session_detail(&session, mode)?);
+    Ok(())
+}
+
+async fn sessions_clear(server: String, json: bool) -> Result<(), exit::CliError> {
+    let raw = client::delete_text(&server, "/__easy_charles_api/sessions").await?;
+    let value: serde_json::Value =
+        serde_json::from_str(&raw).map_err(|e| client::ClientError::Other(e.into()))?;
+    if json {
+        let pretty = serde_json::to_string_pretty(&value)
+            .map_err(|e| client::ClientError::Other(e.into()))?;
+        println!("{pretty}");
+    } else {
+        let n = value.get("cleared").and_then(|v| v.as_u64()).unwrap_or(0);
+        println!("cleared {n} sessions");
+    }
+    Ok(())
+}
+
+async fn sessions_export(
+    format: ExportFormat,
+    out: PathBuf,
+    server: String,
+) -> Result<(), exit::CliError> {
+    let body = fetch_text(
+        &server,
+        &format!("/__easy_charles_api/export?format={}", format.as_str()),
+    )
+    .await?;
+    if let Some(parent) = out.parent() {
+        fs::create_dir_all(parent).map_err(|e| client::ClientError::Other(e.into()))?;
+    }
+    fs::write(&out, body).map_err(|e| client::ClientError::Other(e.into()))?;
+    println!("exported sessions to {}", out.display());
+    Ok(())
+}
+
+async fn legacy_sessions_command(command: SessionsCommand) -> Result<(), exit::CliError> {
     match command {
         SessionsCommand::List {
             server,
@@ -254,84 +370,33 @@ async fn sessions_command(command: SessionsCommand) -> Result<(), exit::CliError
             status,
             path,
             json,
-        } => {
-            let mut params: Vec<(&str, String)> = Vec::new();
-            if let Some(host) = host {
-                params.push(("host", host));
-            }
-            if let Some(method) = method {
-                params.push(("method", method));
-            }
-            if let Some(status) = status {
-                params.push(("status", status.to_string()));
-            }
-            if let Some(path) = path {
-                params.push(("path", path));
-            }
-
-            let mut url = "/__easy_charles_api/sessions".to_string();
-            if !params.is_empty() {
-                url.push('?');
-                url.push_str(
-                    &params
-                        .iter()
-                        .map(|(key, value)| format!("{key}={}", url_encode(value)))
-                        .collect::<Vec<_>>()
-                        .join("&"),
-                );
-            }
-
-            let sessions: Vec<SessionSummary> = fetch_json(&server, &url).await?;
-            let mode = if json {
-                output::OutputMode::Json
-            } else {
-                output::OutputMode::Human
-            };
-            println!("{}", output::render_sessions(&sessions, mode)?);
-            Ok(())
-        }
-        SessionsCommand::Show { id, server, json } => {
-            let path = format!("/__easy_charles_api/sessions/{id}");
-            let session: Session = fetch_json(&server, &path).await?;
-            let mode = if json {
-                output::OutputMode::Json
-            } else {
-                output::OutputMode::Human
-            };
-            println!("{}", output::render_session_detail(&session, mode)?);
-            Ok(())
-        }
-        SessionsCommand::Clear { server, json } => {
-            let raw = client::delete_text(&server, "/__easy_charles_api/sessions").await?;
-            let value: serde_json::Value =
-                serde_json::from_str(&raw).map_err(|e| client::ClientError::Other(e.into()))?;
-            if json {
-                let pretty = serde_json::to_string_pretty(&value)
-                    .map_err(|e| client::ClientError::Other(e.into()))?;
-                println!("{pretty}");
-            } else {
-                let n = value.get("cleared").and_then(|v| v.as_u64()).unwrap_or(0);
-                println!("cleared {n} sessions");
-            }
-            Ok(())
-        }
+        } => sessions_list(server, host, method, status, path, json).await,
+        SessionsCommand::Show { id, server, json } => sessions_show(id, server, json).await,
+        SessionsCommand::Clear { server, json } => sessions_clear(server, json).await,
         SessionsCommand::Export {
             format,
             out,
             server,
-        } => {
-            let body = fetch_text(
-                &server,
-                &format!("/__easy_charles_api/export?format={}", format.as_str()),
-            )
-            .await?;
-            if let Some(parent) = out.parent() {
-                fs::create_dir_all(parent).map_err(|e| client::ClientError::Other(e.into()))?;
-            }
-            fs::write(&out, body).map_err(|e| client::ClientError::Other(e.into()))?;
-            println!("exported sessions to {}", out.display());
-            Ok(())
-        }
+        } => sessions_export(format, out, server).await,
+    }
+}
+
+async fn devices_list(server: String, json: bool) -> Result<(), exit::CliError> {
+    let body = client::fetch_text(&server, "/__easy_charles_api/devices").await?;
+    let value: serde_json::Value =
+        serde_json::from_str(&body).map_err(|e| client::ClientError::Other(e.into()))?;
+    let mode = if json {
+        output::OutputMode::Json
+    } else {
+        output::OutputMode::Human
+    };
+    println!("{}", output::render_devices(&value, mode)?);
+    Ok(())
+}
+
+async fn legacy_devices_command(command: cli::DevicesCommand) -> Result<(), exit::CliError> {
+    match command {
+        cli::DevicesCommand::List { server, json } => devices_list(server, json).await,
     }
 }
 
@@ -356,21 +421,4 @@ async fn status_command(server: String, json: bool) -> Result<(), exit::CliError
     };
     println!("{}", output::render_status(&value, mode)?);
     Ok(())
-}
-
-async fn devices_command(command: cli::DevicesCommand) -> Result<(), exit::CliError> {
-    match command {
-        cli::DevicesCommand::List { server, json } => {
-            let body = client::fetch_text(&server, "/__easy_charles_api/devices").await?;
-            let value: serde_json::Value =
-                serde_json::from_str(&body).map_err(|e| client::ClientError::Other(e.into()))?;
-            let mode = if json {
-                output::OutputMode::Json
-            } else {
-                output::OutputMode::Human
-            };
-            println!("{}", output::render_devices(&value, mode)?);
-            Ok(())
-        }
-    }
 }

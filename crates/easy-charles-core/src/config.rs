@@ -5,6 +5,8 @@ use std::path::PathBuf;
 pub struct ProxyConfig {
     pub listen_addr: String,
     pub max_body_bytes: usize,
+    /// Hard cap on request/response bodies read into memory during capture.
+    pub max_wire_body_bytes: usize,
     pub max_sessions: usize,
     pub data_dir: PathBuf,
     /// Optional upstream HTTP proxy. When set, every request the proxy
@@ -141,6 +143,7 @@ impl Default for ProxyConfig {
         Self {
             listen_addr: "0.0.0.0:8888".to_string(),
             max_body_bytes: 1024 * 1024,
+            max_wire_body_bytes: 16 * 1024 * 1024,
             max_sessions: 5_000,
             data_dir: PathBuf::from(".easy-charles"),
             upstream_proxy: None,

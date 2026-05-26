@@ -3,19 +3,42 @@
 //! Everything in this module is `pub(crate)`, side-effect free, and unit
 //! tested so the higher level proxy logic stays focused on orchestration.
 
-use anyhow::Result;
+use anyhow::{anyhow, Result};
 use easy_charles_core::model::{BodyPreview, Header};
 use http::header::HOST;
 use http::{HeaderMap, Uri};
 use url::Url;
 
 pub(crate) fn parse_host_port(value: &str, scheme: &str) -> (String, u16) {
+    if let Some(rest) = value.strip_prefix('[') {
+        if let Some((host, port)) = rest.split_once("]:") {
+            if let Ok(port) = port.parse::<u16>() {
+                return (host.to_string(), port);
+            }
+        }
+    }
     if let Some((host, port)) = value.rsplit_once(':') {
         if let Ok(port) = port.parse::<u16>() {
             return (host.to_string(), port);
         }
     }
     (value.to_string(), default_port(scheme))
+}
+
+/// Host portion of a CONNECT `:authority` value (`host:port` or `[host]:port`).
+pub(crate) fn parse_connect_host(authority: &str) -> Result<String> {
+    if let Some(rest) = authority.strip_prefix('[') {
+        let host = rest
+            .split(']')
+            .next()
+            .ok_or_else(|| anyhow!("CONNECT authority missing closing bracket"))?;
+        return Ok(host.to_string());
+    }
+    authority
+        .split(':')
+        .next()
+        .map(ToString::to_string)
+        .ok_or_else(|| anyhow!("CONNECT request missing host"))
 }
 
 pub(crate) fn default_port(scheme: &str) -> u16 {
@@ -155,6 +178,26 @@ pub(crate) fn looks_binary(bytes: &[u8]) -> bool {
 mod tests {
     use super::*;
     use http::HeaderValue;
+
+    #[test]
+    fn parses_bracketed_ipv6_host_port() {
+        assert_eq!(
+            parse_host_port("[::1]:8443", "https"),
+            ("::1".to_string(), 8443)
+        );
+    }
+
+    #[test]
+    fn parse_connect_host_handles_bracketed_ipv6() {
+        assert_eq!(
+            parse_connect_host("[::1]:443").unwrap(),
+            "::1".to_string()
+        );
+        assert_eq!(
+            parse_connect_host("api.example.com:443").unwrap(),
+            "api.example.com".to_string()
+        );
+    }
 
     #[test]
     fn parses_host_port_with_explicit_port() {

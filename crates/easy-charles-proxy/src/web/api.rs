@@ -259,11 +259,7 @@ where
     S: SessionStore + 'static,
 {
     let proxy_addresses = runtime.suggested_bind_addresses();
-    let primary = proxy_addresses
-        .iter()
-        .find(|addr| !addr.starts_with("127.0.0.1") && !addr.starts_with("[::1"))
-        .cloned()
-        .or_else(|| proxy_addresses.first().cloned())
+    let primary = crate::addr::pick_primary_address(&proxy_addresses)
         .unwrap_or_else(|| local_addr.to_string());
     let cert_url = format!("http://{primary}/cert");
     let qr_url = format!(
