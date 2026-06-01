@@ -411,7 +411,7 @@ async fn handle_request<S>(
 where
     S: SessionStore + 'static,
 {
-    if is_local_request(&request) {
+    if is_local_request(&request, local_addr) {
         return web::handle_local_request(&runtime, request, local_addr, client_addr).await;
     }
 
@@ -422,11 +422,29 @@ where
     crate::forward::forward_request(&runtime, request, client_addr, "http".to_string(), None).await
 }
 
-fn is_local_request(request: &Request<Incoming>) -> bool {
+fn is_local_request(request: &Request<Incoming>, local_addr: SocketAddr) -> bool {
     if request.uri().scheme().is_some() {
-        return false;
+        // Absolute-form URI (proxy protocol): check the host before the path.
+        if !host_is_this_machine(request.uri().host(), local_addr.port()) {
+            return false;
+        }
     }
     web::is_local_path(request.uri().path())
+}
+
+fn host_is_this_machine(host: Option<&str>, _port: u16) -> bool {
+    let Some(host) = host else { return false };
+    // URI host may include a port suffix (e.g. "192.168.1.5:8888").
+    let host = host.rsplit_once(':').map_or(host, |(h, _)| h);
+    if host == "127.0.0.1" || host.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    for ip in crate::addr::host_local_ips() {
+        if host == ip.to_string() {
+            return true;
+        }
+    }
+    false
 }
 
 #[cfg(test)]

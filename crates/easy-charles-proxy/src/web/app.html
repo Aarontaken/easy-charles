@@ -888,7 +888,7 @@
     // where navigator.clipboard is unavailable (non-secure context).
     function copyText(text) {
       if (navigator.clipboard?.writeText) {
-        return copyText(text).catch(() => execCopy(text));
+        return navigator.clipboard.writeText(text).catch(() => execCopy(text));
       }
       execCopy(text);
       return Promise.resolve();
