@@ -500,6 +500,23 @@
     /* ====== end task 14 ====== */
 
     /* ====== type chips (task 16) ====== */
+
+    /* --- throttle --- */
+    .throttle-panel {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-right: 8px;
+    }
+    .throttle-panel select {
+      font-size: 12px;
+      padding: 2px 6px;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      background: var(--bg);
+      color: var(--fg);
+      height: 26px;
+    }
     .toolbar-row2 {
       display: flex; align-items: center; gap: 6px;
       padding: 0 14px;
@@ -585,7 +602,16 @@
     </header>
 
     <div class="toolbar">
-      <input id="search" type="search" placeholder="搜索：host:api  status:5xx  mime:json  device:192.168.31.55  method:POST">
+      <div class="throttle-panel">
+        <select id="throttle-preset" title="限速">
+          <option value="Off">不限速</option>
+          <option value="2G (EDGE)">2G</option>
+          <option value="3G (HSPA)">3G</option>
+          <option value="4G (LTE)">4G</option>
+          <option value="Slow WiFi">Slow WiFi</option>
+        </select>
+        <span id="throttle-indicator" title="限速中" hidden>🐢</span>
+      </div>      <input id="search" type="search" placeholder="搜索：host:api  status:5xx  mime:json  device:192.168.31.55  method:POST">
       <span class="ec-clear-group">
         <button class="ec-btn" id="clear-btn" type="button" title="清空非收藏请求"><svg class="ic"><use href="#ic-trash"/></svg> 清理</button>
         <button class="ec-btn" id="clear-all-btn" type="button" aria-haspopup="menu" aria-expanded="false" title="清理选项"><svg class="ic"><use href="#ic-chevron-down"/></svg></button>
@@ -867,7 +893,8 @@
 
     const els = {
       devStrip: document.getElementById("device-strip"),
-      addBtn: document.getElementById("add-btn"),
+      throttlePreset: document.getElementById("throttle-preset"),
+      throttleIndicator: document.getElementById("throttle-indicator"),      addBtn: document.getElementById("add-btn"),
       themeBtn: document.getElementById("theme-btn"),
       pauseBtn: document.getElementById("pause-btn"),
       pollStatus: document.getElementById("poll-status"),
@@ -1646,7 +1673,25 @@
         }
       } catch {}
     }
-    els.addBtn.addEventListener("click", () => { state.heroOpen = true; renderHero(); });
+
+    // --- throttle ---
+    els.throttlePreset.addEventListener("change", () => {
+      const name = els.throttlePreset.value;
+      const presets = {
+        "Off":        { enabled: false, download_bps: null, upload_bps: null, preset_name: "Off" },
+        "2G (EDGE)":  { enabled: true,  download_bps: 37000, upload_bps: 29500, preset_name: "2G (EDGE)" },
+        "3G (HSPA)":  { enabled: true,  download_bps: 900000, upload_bps: 250000, preset_name: "3G (HSPA)" },
+        "4G (LTE)":   { enabled: true,  download_bps: 12500000, upload_bps: 6250000, preset_name: "4G (LTE)" },
+        "Slow WiFi":  { enabled: true,  download_bps: 1250000, upload_bps: 625000, preset_name: "Slow WiFi" },
+      };
+      const cfg = presets[name] || presets["Off"];
+      fetch("/__easy_charles_api/throttle", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(cfg),
+      });
+      els.throttleIndicator.hidden = !cfg.enabled;
+    });    els.addBtn.addEventListener("click", () => { state.heroOpen = true; renderHero(); });
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape" && state.heroOpen === true) { state.heroOpen = false; renderHero(); }
     });
@@ -2679,7 +2724,16 @@
         }
       });
 
-      es.addEventListener('lagged', () => {
+
+      es.addEventListener('throttle-updated', (ev) => {
+        try {
+          const cfg = JSON.parse(ev.data);
+          els.throttlePreset.value = cfg.preset_name;
+          els.throttleIndicator.hidden = !cfg.enabled;
+        } catch (err) {
+          console.warn('throttle-updated parse failed', err);
+        }
+      });      es.addEventListener('lagged', () => {
         fetchSessions();
         fetchDevices();
       });
