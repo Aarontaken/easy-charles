@@ -24,6 +24,9 @@ use hyper_util::client::legacy::Client;
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::signal;
+use tokio::sync::RwLock;
+
+use easy_charles_core::throttle::ThrottleConfig;
 
 use crate::addr::{
     detected_lan_endpoints, host_local_ips, is_loopback_listen, suggested_access_addresses,
@@ -71,6 +74,7 @@ where
     pub(crate) reported_denials: Arc<Mutex<HashSet<IpAddr>>>,
     pub(crate) clients: Arc<ClientRegistry>,
     pub(crate) events: crate::events::EventBus,
+    pub(crate) throttle: Arc<RwLock<ThrottleConfig>>,
 }
 
 impl<S> Clone for ProxyRuntime<S>
@@ -86,6 +90,7 @@ where
             reported_denials: self.reported_denials.clone(),
             clients: self.clients.clone(),
             events: self.events.clone(),
+            throttle: self.throttle.clone(),
         }
     }
 }
@@ -114,6 +119,7 @@ where
             reported_denials: Arc::new(Mutex::new(HashSet::new())),
             clients: Arc::new(ClientRegistry::with_local_ips(host_local_ips())),
             events: crate::events::EventBus::new(EVENT_BUS_CAPACITY),
+            throttle: Arc::new(RwLock::new(ThrottleConfig::default())),
         })
     }
 
@@ -170,7 +176,15 @@ where
         self.clients.snapshot()
     }
 
-    pub fn cert_pem(&self) -> &str {
+    pub fn throttle_config(&self) -> ThrottleConfig {
+        self.throttle.blocking_read().clone()
+    }
+
+    pub fn update_throttle(&self, config: ThrottleConfig) {
+        *self.throttle.blocking_write() = config.clone();
+        self.events
+            .publish(crate::events::ProxyEvent::ThrottleUpdated(config));
+    }    pub fn cert_pem(&self) -> &str {
         self.cert_authority.cert_pem()
     }
 

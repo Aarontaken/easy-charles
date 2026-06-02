@@ -2,6 +2,7 @@
 //! SSE subscribers. Pure proxy-crate concern: core / CLI never see it.
 
 use easy_charles_core::model::SessionSummary;
+use easy_charles_core::throttle::ThrottleConfig;
 use serde::Serialize;
 use tokio::sync::broadcast;
 
@@ -42,7 +43,7 @@ pub enum ProxyEvent {
     /// etc.). The full record is included so subscribers can patch
     /// without a follow-up snapshot fetch.
     DeviceUpdated(ClientRecord),
-}
+    ThrottleUpdated(ThrottleConfig),}
 
 /// Multi-producer, multi-consumer broadcast bus. Lossy by design:
 /// slow subscribers see `RecvError::Lagged` and reconnect via SSE
@@ -85,6 +86,7 @@ impl EventBus {
 mod tests {
     use super::*;
     use easy_charles_core::model::SessionSummary;
+use easy_charles_core::throttle::ThrottleConfig;
 
     fn mk_summary(id: &str) -> SessionSummary {
         SessionSummary {
