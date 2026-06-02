@@ -496,11 +496,12 @@ where
     let (tx, rx) = oneshot::channel();
     tokio::spawn(do_upstream_and_record(Arc::clone(runtime), upstream_request, meta, tx));
 
-    // Await the response via the channel. If the client disconnects and hyper
-    // cancels this future, the `rx` is dropped but the spawned task continues.
-    Ok(rx.await.unwrap_or_else(|_| gateway_error_response()))
+    // Wrap the response body with throttling when enabled.
+    let response = rx.await.unwrap_or_else(|_| gateway_error_response());
+    let (parts, body) = response.into_parts();
+    let throttled = crate::throttle::ThrottledBody::new(body, runtime.throttle.clone());
+    Ok(http::Response::from_parts(parts, throttled.boxed()))
 }
-
 #[cfg(test)]
 mod tests {
     use super::{describe_error_chain, prepare_buffered_response};
