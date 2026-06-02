@@ -177,11 +177,11 @@ where
     }
 
     pub fn throttle_config(&self) -> ThrottleConfig {
-        self.throttle.blocking_read().clone()
+        self.throttle.try_read().ok().map(|g| g.clone()).unwrap_or_default()
     }
 
     pub fn update_throttle(&self, config: ThrottleConfig) {
-        *self.throttle.blocking_write() = config.clone();
+        if let Ok(mut g) = self.throttle.try_write() { *g = config.clone(); };
         self.events
             .publish(crate::events::ProxyEvent::ThrottleUpdated(config));
     }    pub fn cert_pem(&self) -> &str {
