@@ -402,6 +402,7 @@ dependencies = [
  "easy-charles-core",
  "flate2",
  "http",
+ "http-body",
  "http-body-util",
  "hyper",
  "hyper-rustls",

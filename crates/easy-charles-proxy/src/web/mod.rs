@@ -18,6 +18,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use bytes::Bytes;
 use easy_charles_core::storage::SessionStore;
+use http_body_util::BodyExt;
 use http::header::CONTENT_TYPE;
 use http::{Method, Request, Response, StatusCode};
 use hyper::body::Incoming;
@@ -77,6 +78,12 @@ where
         (Method::GET, "/__easy_charles_api/qr") => api::qr(&query),
         (Method::GET, "/__easy_charles_api/status") => api::status(runtime, local_addr),
         (Method::GET, "/__easy_charles_api/events") => Ok(events::handle(runtime)),
+        (Method::GET, "/__easy_charles_api/throttle") => api::throttle_get(runtime),
+        (Method::PUT, "/__easy_charles_api/throttle") => {
+            let body_bytes = request.into_body().collect().await?.to_bytes();
+            let body_str = std::str::from_utf8(&body_bytes).unwrap_or("");
+            api::throttle_put(runtime, body_str)
+        }
         (Method::GET, _)
             if path.starts_with("/__easy_charles_api/sessions/") && path.ends_with("/body") =>
         {
