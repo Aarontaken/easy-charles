@@ -41,6 +41,7 @@ pub(crate) fn is_local_path(path: &str) -> bool {
             | "/__easy_charles_api/export"
             | "/__easy_charles_api/qr"
             | "/__easy_charles_api/status"
+            | "/__easy_charles_api/throttle"
     ) || path.starts_with("/__easy_charles_api/sessions/")
         || path.starts_with("/.well-known/")
 }
