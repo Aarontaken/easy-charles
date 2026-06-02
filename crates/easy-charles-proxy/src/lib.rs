@@ -27,6 +27,7 @@ mod time;
 mod upstream;
 mod util;
 mod web;
+mod throttle;
 
 use bytes::Bytes;
 use http_body_util::combinators::BoxBody;

@@ -10,6 +10,7 @@ bytes.workspace = true
 flate2.workspace = true
 easy-charles-core = { path = "../easy-charles-core" }
 http.workspace = true
+http-body.workspace = true
 http-body-util.workspace = true
 hyper.workspace = true
 hyper-rustls.workspace = true
