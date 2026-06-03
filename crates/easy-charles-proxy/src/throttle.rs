@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use http_body::{Body, Frame, SizeHint};
-use tokio::sync::RwLock;
+use std::sync::RwLock;
 use tokio::time::Instant;
 
 use easy_charles_core::throttle::ThrottleConfig;
@@ -29,7 +29,11 @@ where
     B: Body<Data = Bytes> + Unpin,
 {
     pub fn new(inner: B, state: ThrottleState) -> Self {
-        Self { inner, state, pending: None }
+        Self {
+            inner,
+            state,
+            pending: None,
+        }
     }
 }
 
@@ -48,7 +52,9 @@ where
         // Emit a previously buffered throttled frame if enough time passed.
         if let Some((ref data, held_since)) = self.pending {
             let ready = match should_throttle(&self.state, data.len()) {
-                Some(bps) => held_since.elapsed() >= Duration::from_secs_f64(data.len() as f64 / bps as f64),
+                Some(bps) => {
+                    held_since.elapsed() >= Duration::from_secs_f64(data.len() as f64 / bps as f64)
+                }
                 None => true,
             };
             if ready {
@@ -56,7 +62,10 @@ where
                 return Poll::Ready(Some(Ok(Frame::data(data))));
             }
             let waker = cx.waker().clone();
-            tokio::spawn(async move { tokio::time::sleep(Duration::from_millis(10)).await; waker.wake(); });
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+                waker.wake();
+            });
             return Poll::Pending;
         }
 
@@ -71,7 +80,10 @@ where
                                 self.pending = Some((data, Instant::now()));
                                 let delay = needed.min(Duration::from_millis(10));
                                 let waker = cx.waker().clone();
-                                tokio::spawn(async move { tokio::time::sleep(delay).await; waker.wake(); });
+                                tokio::spawn(async move {
+                                    tokio::time::sleep(delay).await;
+                                    waker.wake();
+                                });
                                 return Poll::Pending;
                             }
                         }
@@ -96,11 +108,13 @@ where
 
 /// Returns `Some(bps)` if throttling should be active, `None` otherwise.
 fn should_throttle(state: &ThrottleState, _data_len: usize) -> Option<u64> {
-    let cfg = match state.try_read() {
+    let cfg = match state.read() {
         Ok(g) => g,
         Err(_) => return None,
     };
-    if !cfg.enabled { return None; }
+    if !cfg.enabled {
+        return None;
+    }
     cfg.download_bps.filter(|b| *b > 0)
 }
 
@@ -138,14 +152,21 @@ mod tests {
             }
         }
         let elapsed = start.elapsed();
-        assert!(elapsed.as_millis() > 800, "expected >800ms, got {}ms", elapsed.as_millis());
+        assert!(
+            elapsed.as_millis() > 800,
+            "expected >800ms, got {}ms",
+            elapsed.as_millis()
+        );
         assert_eq!(collected.len(), 200);
     }
 
     #[tokio::test]
     async fn unlimited_bps_passes_immediately() {
         let state = Arc::new(RwLock::new(ThrottleConfig {
-            enabled: true, download_bps: None, upload_bps: None, preset_name: "Off".into(),
+            enabled: true,
+            download_bps: None,
+            upload_bps: None,
+            preset_name: "Off".into(),
         }));
         let inner = http_body_util::Full::new(Bytes::from("hello"));
         let mut body = ThrottledBody::new(inner, state);

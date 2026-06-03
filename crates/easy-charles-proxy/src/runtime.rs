@@ -22,9 +22,11 @@ use hyper::Response;
 use hyper_rustls::HttpsConnectorBuilder;
 use hyper_util::client::legacy::Client;
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
+use std::sync::RwLock;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::signal;
-use tokio::sync::RwLock;
+// std::sync::RwLock used instead of tokio one to avoid
+// silent write failures on lock contention (try_write).
 
 use easy_charles_core::throttle::ThrottleConfig;
 
@@ -177,14 +179,21 @@ where
     }
 
     pub fn throttle_config(&self) -> ThrottleConfig {
-        self.throttle.try_read().ok().map(|g| g.clone()).unwrap_or_default()
+        self.throttle
+            .read()
+            .ok()
+            .map(|g| g.clone())
+            .unwrap_or_default()
     }
 
     pub fn update_throttle(&self, config: ThrottleConfig) {
-        if let Ok(mut g) = self.throttle.try_write() { *g = config.clone(); };
+        if let Ok(mut g) = self.throttle.write() {
+            *g = config.clone();
+        }
         self.events
             .publish(crate::events::ProxyEvent::ThrottleUpdated(config));
-    }    pub fn cert_pem(&self) -> &str {
+    }
+    pub fn cert_pem(&self) -> &str {
         self.cert_authority.cert_pem()
     }
 

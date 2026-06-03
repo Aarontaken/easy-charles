@@ -611,7 +611,8 @@
           <option value="Slow WiFi">Slow WiFi</option>
         </select>
         <span id="throttle-indicator" title="限速中" hidden>🐢</span>
-      </div>      <input id="search" type="search" placeholder="搜索：host:api  status:5xx  mime:json  device:192.168.31.55  method:POST">
+      </div>
+      <input id="search" type="search" placeholder="搜索：host:api  status:5xx  mime:json  device:192.168.31.55  method:POST">
       <span class="ec-clear-group">
         <button class="ec-btn" id="clear-btn" type="button" title="清空非收藏请求"><svg class="ic"><use href="#ic-trash"/></svg> 清理</button>
         <button class="ec-btn" id="clear-all-btn" type="button" aria-haspopup="menu" aria-expanded="false" title="清理选项"><svg class="ic"><use href="#ic-chevron-down"/></svg></button>
@@ -894,7 +895,8 @@
     const els = {
       devStrip: document.getElementById("device-strip"),
       throttlePreset: document.getElementById("throttle-preset"),
-      throttleIndicator: document.getElementById("throttle-indicator"),      addBtn: document.getElementById("add-btn"),
+      throttleIndicator: document.getElementById("throttle-indicator"),
+      addBtn: document.getElementById("add-btn"),
       themeBtn: document.getElementById("theme-btn"),
       pauseBtn: document.getElementById("pause-btn"),
       pollStatus: document.getElementById("poll-status"),
@@ -1691,7 +1693,8 @@
         body: JSON.stringify(cfg),
       });
       els.throttleIndicator.hidden = !cfg.enabled;
-    });    els.addBtn.addEventListener("click", () => { state.heroOpen = true; renderHero(); });
+    });
+    els.addBtn.addEventListener("click", () => { state.heroOpen = true; renderHero(); });
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape" && state.heroOpen === true) { state.heroOpen = false; renderHero(); }
     });
@@ -2733,7 +2736,9 @@
         } catch (err) {
           console.warn('throttle-updated parse failed', err);
         }
-      });      es.addEventListener('lagged', () => {
+      });
+
+      es.addEventListener('lagged', () => {
         fetchSessions();
         fetchDevices();
       });

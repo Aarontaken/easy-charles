@@ -18,9 +18,9 @@ use std::sync::Arc;
 use anyhow::Result;
 use bytes::Bytes;
 use easy_charles_core::storage::SessionStore;
-use http_body_util::BodyExt;
 use http::header::CONTENT_TYPE;
 use http::{Method, Request, Response, StatusCode};
+use http_body_util::BodyExt;
 use hyper::body::Incoming;
 
 use crate::runtime::ProxyRuntime;
@@ -221,7 +221,10 @@ mod tests {
             .expect("Cache-Control")
             .to_str()
             .unwrap();
-        assert!(cache.contains("no-store"), "expected no-store, got: {cache}");
+        assert!(
+            cache.contains("no-store"),
+            "expected no-store, got: {cache}"
+        );
 
         let frame = tokio::time::timeout(Duration::from_millis(500), response.body_mut().frame())
             .await
@@ -234,8 +237,14 @@ mod tests {
             text.contains("event: snapshot"),
             "first frame must be snapshot, got: {text}"
         );
-        assert!(text.contains("\"sessions\""), "snapshot must have sessions: {text}");
-        assert!(text.contains("\"devices\""), "snapshot must have devices: {text}");
+        assert!(
+            text.contains("\"sessions\""),
+            "snapshot must have sessions: {text}"
+        );
+        assert!(
+            text.contains("\"devices\""),
+            "snapshot must have devices: {text}"
+        );
     }
 
     #[tokio::test]
@@ -251,14 +260,12 @@ mod tests {
         let mut response = events::handle(&runtime);
 
         // Drain the snapshot frame first so we don't read it as the event.
-        let _snapshot = tokio::time::timeout(
-            Duration::from_millis(300),
-            response.body_mut().frame(),
-        )
-        .await
-        .expect("snapshot in time")
-        .expect("body open")
-        .expect("frame ok");
+        let _snapshot =
+            tokio::time::timeout(Duration::from_millis(300), response.body_mut().frame())
+                .await
+                .expect("snapshot in time")
+                .expect("body open")
+                .expect("frame ok");
 
         runtime.record_session(mk_session("xyz"));
 

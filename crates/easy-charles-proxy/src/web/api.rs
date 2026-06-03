@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use easy_charles_core::model::SessionFilter;
-use easy_charles_core::throttle::ThrottleConfig;
 use easy_charles_core::storage::SessionStore;
+use easy_charles_core::throttle::ThrottleConfig;
 use http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
 use http::{Response, StatusCode};
 use serde_json::json;
@@ -818,8 +818,8 @@ pub(super) fn throttle_put<S>(
 where
     S: SessionStore + 'static,
 {
-    let config: ThrottleConfig = serde_json::from_str(body)
-        .map_err(|e| anyhow::anyhow!("invalid throttle config: {e}"))?;
+    let config: ThrottleConfig =
+        serde_json::from_str(body).map_err(|e| anyhow::anyhow!("invalid throttle config: {e}"))?;
     runtime.update_throttle(config);
     let result = serde_json::to_string_pretty(&json!({"status": "ok"}))?;
     super::response(StatusCode::OK, "application/json; charset=utf-8", result)

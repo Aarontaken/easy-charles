@@ -55,11 +55,11 @@ where
                 authority
             );
         }
-        return Ok(Response::builder()
-            .status(StatusCode::FORBIDDEN)
-            .body(crate::proxy_body::fixed(Bytes::from_static(
+        return Ok(Response::builder().status(StatusCode::FORBIDDEN).body(
+            crate::proxy_body::fixed(Bytes::from_static(
                 b"easy-charles: this client IP is not in --allow-client",
-            )))?);
+            )),
+        )?);
     }
 
     if let Some(outcome) = runtime.record_request_from(client_addr.ip()) {

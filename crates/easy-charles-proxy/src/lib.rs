@@ -23,11 +23,11 @@ mod fdlimit;
 mod forward;
 mod qr;
 mod runtime;
+mod throttle;
 mod time;
 mod upstream;
 mod util;
 mod web;
-mod throttle;
 
 use bytes::Bytes;
 use http_body_util::combinators::BoxBody;
