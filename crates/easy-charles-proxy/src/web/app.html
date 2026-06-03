@@ -34,6 +34,7 @@
       --ec-type-vid: #f97316;
       --ec-type-aud: #f97316;
       --ec-type-oth: #94a3b8;
+      --ec-type-ws: #3b82f6;
 
       --ec-sp-1: 4px;
       --ec-sp-2: 8px;
@@ -354,6 +355,8 @@
     .type-badge.vid { background: var(--ec-type-vid); }
     .type-badge.aud { background: var(--ec-type-aud); }
     .type-badge.oth { background: var(--ec-type-oth); }
+
+    .type-badge.ws { background: var(--ec-type-ws); }
 
     /* ====== ec-inspect hover overlays (added by task 10) ====== */
     .table-row { position: relative; }
@@ -940,6 +943,7 @@
     // ===== type classifier =======================================
     function classifyType(summary) {
       const ct = summary.response_content_type ?? '';
+      if (summary.scheme === 'ws' || summary.scheme === 'wss') { return { code: 'WS', cls: 'ws' }; }
       if (ct.startsWith('image/')) return { code: 'IMG', cls: 'img' };
       if (ct.startsWith('video/')) return { code: 'VID', cls: 'vid' };
       if (ct.startsWith('audio/')) return { code: 'AUD', cls: 'aud' };
