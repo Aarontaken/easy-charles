@@ -2,6 +2,7 @@
 //! SSE subscribers. Pure proxy-crate concern: core / CLI never see it.
 
 use easy_charles_core::model::SessionSummary;
+use easy_charles_core::model::WsMessage;
 use easy_charles_core::throttle::ThrottleConfig;
 use serde::Serialize;
 use tokio::sync::broadcast;
@@ -44,6 +45,15 @@ pub enum ProxyEvent {
     /// without a follow-up snapshot fetch.
     DeviceUpdated(ClientRecord),
     ThrottleUpdated(ThrottleConfig),
+
+    /// A new WebSocket frame was captured on an active connection.
+    WsMessageReceived {
+        session_id: String,
+        message: WsMessage,
+    },
+    /// A WebSocket connection has closed; no more messages will arrive
+    /// for this session.
+    WsConnectionClosed { session_id: String },
 }
 
 /// Multi-producer, multi-consumer broadcast bus. Lossy by design:

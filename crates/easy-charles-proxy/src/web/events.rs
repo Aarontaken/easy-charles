@@ -132,6 +132,25 @@ fn encode_proxy_event(event: &ProxyEvent) -> Bytes {
             serde_json::to_string(&device_record_to_wire_json(record))
                 .unwrap_or_else(|_| "{}".into()),
         ),
+
+        ProxyEvent::WsMessageReceived {
+            session_id,
+            message,
+        } => {
+            let payload = serde_json::to_string(&serde_json::json!({
+                "session_id": session_id,
+                "message": message,
+            }))
+            .unwrap_or_else(|_| "{}".into());
+            ("ws-message", payload)
+        },
+        ProxyEvent::WsConnectionClosed { session_id } => {
+            let payload = serde_json::to_string(&serde_json::json!({
+                "session_id": session_id,
+            }))
+            .unwrap_or_else(|_| "{}".into());
+            ("ws-connection-closed", payload)
+        }
     };
     encode_event(name, &payload)
 }
