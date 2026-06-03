@@ -205,7 +205,7 @@ mod tests {
             status_code: Some(200),
             duration_ms: Some(42),
             error: None,
-            client_addr: "127.0.0.1:54321".into(),
+                        client_addr: "127.0.0.1:54321".into(),
             response_content_type: None,
             response_body_size: None,
         }]
@@ -238,7 +238,7 @@ mod tests {
             response_headers: Vec::new(),
             response_body_preview: empty_body(),
             error: None,
-        }
+            ws_messages: None,        }
     }
 
     #[test]

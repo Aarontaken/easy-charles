@@ -123,7 +123,7 @@ mod tests {
             path: path.to_string(),
             status_code: status,
             request_headers: vec![],
-            request_body_preview: BodyPreview {
+            ws_messages: None,            request_body_preview: BodyPreview {
                 size: 0,
                 truncated: false,
                 is_binary: false,

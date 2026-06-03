@@ -117,6 +117,7 @@ mod tests {
                 text: "hello".to_string(),
             },
             error: None,
+            ws_messages: None,
         }
     }
 
