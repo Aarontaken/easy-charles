@@ -142,6 +142,40 @@ pub(crate) fn preview_body(body: &[u8], max_body_bytes: usize) -> BodyPreview {
     }
 }
 
+/// Like [`preview_body`] but truncates from the **head** of the payload
+/// so the most recent content (tail) is preserved in the preview.
+/// Used for WebSocket text messages where the latest data is more
+/// interesting than the opening message.
+pub(crate) fn preview_body_tail(body: &[u8], max_body_bytes: usize) -> BodyPreview {
+    if body.len() <= max_body_bytes {
+        return preview_body(body, max_body_bytes);
+    }
+    let start = body.len() - max_body_bytes;
+    let preview_bytes = &body[start..];
+    let is_binary = looks_binary(preview_bytes);
+    let text = if is_binary {
+        preview_bytes
+            .iter()
+            .take(64)
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    } else {
+        String::from_utf8_lossy(preview_bytes).into_owned()
+    };
+    BodyPreview {
+        size: body.len(),
+        truncated: true,
+        is_binary,
+        summary: if is_binary {
+            "binary preview (hex)".to_string()
+        } else {
+            "utf-8 text".to_string()
+        },
+        text,
+    }
+}
+
 /// Normalize a parsed IP string to the canonical wire form the WebUI
 /// expects. IPv6 addresses are wrapped in square brackets (`::1` →
 /// `[::1]`) so the JS frontend can compare device identity strings
