@@ -129,6 +129,26 @@ where
         let runtime = runtime.clone();
         let authority = authority.clone();
         async move {
+            // Detect WebSocket upgrade inside the TLS tunnel.
+            if let Some(upgrade) = request
+                .headers()
+                .get(http::header::UPGRADE)
+                .and_then(|v| v.to_str().ok())
+            {
+                if upgrade.eq_ignore_ascii_case("websocket") {
+                    return Ok::<_, Infallible>(
+                        crate::websocket::handle_websocket_upgrade(
+                            &runtime,
+                            request,
+                            client_addr,
+                            "wss",
+                            Some(authority),
+                        )
+                        .await
+                        .unwrap_or_else(web::error_response),
+                    );
+                }
+            }
             Ok::<_, Infallible>(
                 forward_request(
                     &runtime,
