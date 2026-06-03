@@ -588,6 +588,23 @@
     }
     .ec-follow-chip[hidden] { display: none; }
     /* ====== end task 20 ====== */
+    .ws-timeline { display: flex; flex-direction: column; height: 100%; overflow: hidden; }
+    .ws-search-bar { display: flex; gap: 8px; padding: 10px 14px; background: var(--surface-2); border-bottom: 1px solid var(--border); }
+    .ws-search-bar input { flex: 1; }
+    .ws-search-bar select { width: 160px; }
+    .ws-messages { flex: 1; overflow-y: auto; padding: 10px 14px; display: flex; flex-direction: column; gap: 4px; }
+    .ws-msg { border: 1px solid var(--border-soft); border-radius: 6px; padding: 8px 10px; background: var(--surface); }
+    .ws-msg.ws-dir-up { border-left: 3px solid var(--accent); }
+    .ws-msg.ws-dir-down { border-left: 3px solid var(--ok); }
+    .ws-msg-meta { display: flex; gap: 10px; align-items: center; font-size: 11px; color: var(--muted); margin-bottom: 4px; }
+    .ws-dir { font-weight: 700; font-size: 13px; }
+    .ws-dir.ws-dir-up { color: var(--accent); }
+    .ws-dir.ws-dir-down { color: var(--ok); }
+    .ws-msg-body pre { margin: 0; padding: 6px 8px; background: var(--code-bg); border-radius: 4px; font-size: 12px; max-height: 200px; overflow: auto; white-space: pre-wrap; word-break: break-all; }
+    .ws-json pre { max-height: 400px; }
+    .ws-empty { text-align: center; padding: 40px; color: var(--muted); font-size: 13px; }
+    .badge.ws { background: var(--accent-soft); color: var(--accent); }
+
   </style>
 </head>
 <body>
@@ -884,6 +901,7 @@
       offChips: new Set(),
       lastSessionsAt: null,
       starred: new Set(),  // populated by task 19; placeholder so col-star always renders
+      _wsBuffers: {},
       eventConn: null,        // EventSource instance
       eventStatus: "init",    // 'init' | 'open' | 'reconnecting' | 'fallback'
     };
@@ -2067,6 +2085,7 @@
         row.setAttribute("aria-selected", "false");
       }
       renderDetailEmpty("");
+      if (state._wsBuffers && state.selectedId) delete state._wsBuffers[state.selectedId];
       applyDetailVisibility();
     }
 
@@ -2097,6 +2116,9 @@
     }
 
     function renderDetail(session) {
+      if (session.ws_messages || session.scheme === 'ws' || session.scheme === 'wss') {
+        renderWsDetail(session); return;
+      }
       const ip = ipFromAddr(session.client_addr);
       const { primary } = deviceLabel(ip);
       const sb = statusBucket(session);
@@ -2165,6 +2187,88 @@
         handleDetailAction(btn.dataset.detailAct, session, btn);
       });
       renderTabBody(session);
+    }
+
+    function renderWsDetail(session) {
+      const ip = ipFromAddr(session.client_addr);
+      const { primary } = deviceLabel(ip);
+      els.detailPane.innerHTML = ''
+        + '<div class="detail-header">'
+        + '  <button class="ec-btn ec-detail-collapse" data-detail-act="close">收起 <svg class="ic"><use href="#ic-chevron-right"/></svg></button>'
+        + '  <h2>' + escapeHtml(session.method) + ' ' + escapeHtml(session.host) + ':' + session.port + '</h2>'
+        + '  <div class="path">' + escapeHtml(session.path) + '</div>'
+        + '  <div class="meta"><span class="badge ok">101</span><span class="badge ws">WS</span>'
+        + '    <span>' + escapeHtml(primary || ip || '-') + '</span></div>'
+        + '  <div class="ec-detail-actions">'
+        + '    <button class="ec-btn" data-detail-act="close"><svg class="ic"><use href="#ic-x"/></svg> 关闭</button>'
+        + '    <span class="ec-spacer"></span>'
+        + '    <span class="ec-meta-time">' + escapeHtml(fmtTime(session.started_at)) + '</span>'
+        + '  </div></div>'
+        + '<div class="ws-timeline" id="ws-timeline">'
+        + '  <div class="ws-search-bar">'
+        + '    <input type="text" id="ws-search" placeholder="搜索消息内容..." class="ec-input">'
+        + '    <select id="ws-dir-filter">'
+        + '      <option value="">全部方向</option>'
+        + '      <option value="client_to_server">客户端 → 服务器</option>'
+        + '      <option value="server_to_client">服务器 → 客户端</option>'
+        + '    </select></div>'
+        + '  <div class="ws-messages" id="ws-messages"></div></div>';
+      var searchInput = els.detailPane.querySelector('#ws-search');
+      var dirFilter = els.detailPane.querySelector('#ws-dir-filter');
+      var onFilter = function() { renderWsMessages(session); };
+      searchInput.addEventListener('input', onFilter);
+      dirFilter.addEventListener('change', onFilter);
+      renderWsMessages(session);
+    }
+
+    function renderWsTimelineFor(sid) {
+      fetch('/__easy_charles_api/sessions/' + encodeURIComponent(sid), { cache: 'no-store' })
+        .then(function(r) { return r.json(); })
+        .then(function(s) { renderWsMessages(s); })
+        .catch(function() {});
+    }
+
+    function renderWsMessages(session) {
+      var container = els.detailPane.querySelector('#ws-messages');
+      if (!container) return;
+      var messages = (session.ws_messages || []).slice();
+      var buf = (state._wsBuffers || {})[session.id] || [];
+      var seen = new Set();
+      for (var i = 0; i < messages.length; i++) seen.add(messages[i].id);
+      for (var j = 0; j < buf.length; j++) {
+        if (!seen.has(buf[j].id)) { messages.push(buf[j]); seen.add(buf[j].id); }
+      }
+      var q = ((els.detailPane.querySelector('#ws-search') || {}).value || '').toLowerCase();
+      var dir = ((els.detailPane.querySelector('#ws-dir-filter') || {}).value || '');
+      messages = messages.filter(function(m) {
+        if (dir && m.direction !== dir) return false;
+        if (q && m.payload_preview && m.payload_preview.text) {
+          if (m.payload_preview.text.toLowerCase().indexOf(q) === -1) return false;
+        }
+        return true;
+      });
+      if (messages.length === 0) { container.innerHTML = '<div class="ws-empty">暂无消息</div>'; return; }
+      container.innerHTML = messages.map(function(m) {
+        var dirLabel = m.direction === 'client_to_server' ? '\u2191' : '\u2193';
+        var dirClass = m.direction === 'client_to_server' ? 'ws-dir-up' : 'ws-dir-down';
+        var size = fmtBytes(m.payload_size);
+        var time = ''; try { time = new Date(m.timestamp).toLocaleTimeString(); } catch(e) {}
+        var preview = ((m.payload_preview || {}).text || '').substring(0, 1000);
+        var isJson = m.opcode === 'text' && preview.trim().charAt(0) === '{';
+        var displayText;
+        if (isJson) {
+          try { displayText = '<pre class="ws-json">' + escapeHtml(JSON.stringify(JSON.parse(preview), null, 2)) + '</pre>'; }
+          catch (_e) { displayText = '<pre>' + escapeHtml(preview) + '</pre>'; }
+        } else { displayText = '<pre>' + escapeHtml(preview) + '</pre>'; }
+        return '<div class="ws-msg ' + dirClass + '" data-id="' + m.id + '">'
+          + '<div class="ws-msg-meta">'
+          + '<span class="ws-dir ' + dirClass + '">' + dirLabel + '</span>'
+          + '<span class="ws-opcode">' + escapeHtml(m.opcode) + '</span>'
+          + '<span class="ws-time">' + time + '</span>'
+          + '<span class="ws-size">' + size + '</span></div>'
+          + '<div class="ws-msg-body">' + displayText + '</div></div>';
+      }).join('');
+      container.scrollTop = container.scrollHeight;
     }
 
     function shouldShowPreviewTab(session) {
@@ -2706,6 +2810,7 @@
         const starredCache = getState().starredSessions ?? new Map();
         const kept = [...starredCache.values()].map(s => s.summary ?? s);
         state.sessions = kept;
+        state._wsBuffers = {};
         clearSelection();
         applyFilterAndRender();
         renderHero();
@@ -2740,6 +2845,26 @@
         } catch (err) {
           console.warn('throttle-updated parse failed', err);
         }
+      });
+
+
+      es.addEventListener('ws-message', (ev) => {
+        if (state.paused) return;
+        try {
+          const payload = JSON.parse(ev.data);
+          const sid = payload.session_id;
+          const msg = payload.message;
+          if (!state._wsBuffers) state._wsBuffers = {};
+          if (!state._wsBuffers[sid]) state._wsBuffers[sid] = [];
+          state._wsBuffers[sid].push(msg);
+          if (state.selectedId === sid) renderWsTimelineFor(sid);
+        } catch (err) { console.warn('ws-message parse failed', err); }
+      });
+      es.addEventListener('ws-connection-closed', (ev) => {
+        try {
+          const payload = JSON.parse(ev.data);
+          if (state.selectedId === payload.session_id) loadDetail(payload.session_id);
+        } catch (err) { console.warn('ws-connection-closed parse failed', err); }
       });
 
       es.addEventListener('lagged', () => {
