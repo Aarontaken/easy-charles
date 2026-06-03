@@ -189,10 +189,7 @@ mod tests {
 
     #[test]
     fn parse_connect_host_handles_bracketed_ipv6() {
-        assert_eq!(
-            parse_connect_host("[::1]:443").unwrap(),
-            "::1".to_string()
-        );
+        assert_eq!(parse_connect_host("[::1]:443").unwrap(), "::1".to_string());
         assert_eq!(
             parse_connect_host("api.example.com:443").unwrap(),
             "api.example.com".to_string()
@@ -292,10 +289,7 @@ mod tests {
     #[test]
     fn bracket_ipv6_for_wire_brackets_v6_only() {
         assert_eq!(bracket_ipv6_for_wire("::1"), "[::1]");
-        assert_eq!(
-            bracket_ipv6_for_wire("fe80::1234%eth0"),
-            "fe80::1234%eth0"
-        );
+        assert_eq!(bracket_ipv6_for_wire("fe80::1234%eth0"), "fe80::1234%eth0");
         assert_eq!(bracket_ipv6_for_wire("192.168.1.1"), "192.168.1.1");
         assert_eq!(bracket_ipv6_for_wire("nonsense"), "nonsense");
     }

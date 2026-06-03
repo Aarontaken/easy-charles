@@ -81,10 +81,7 @@ pub fn is_loopback_listen(listen_addr: &str) -> bool {
 
 fn listen_host(listen_addr: &str) -> String {
     if let Some(rest) = listen_addr.strip_prefix('[') {
-        rest.split(']')
-            .next()
-            .unwrap_or(rest)
-            .to_string()
+        rest.split(']').next().unwrap_or(rest).to_string()
     } else {
         listen_addr
             .rsplit_once(':')
@@ -110,7 +107,10 @@ fn is_loopback_endpoint(endpoint: &str) -> bool {
     let host = if let Some(rest) = endpoint.strip_prefix('[') {
         rest.split(']').next().unwrap_or(rest)
     } else {
-        endpoint.rsplit_once(':').map(|(h, _)| h).unwrap_or(endpoint)
+        endpoint
+            .rsplit_once(':')
+            .map(|(h, _)| h)
+            .unwrap_or(endpoint)
     };
     matches!(host, "127.0.0.1" | "::1" | "localhost")
 }
@@ -174,10 +174,8 @@ fn enumerate_interface_ips() -> Vec<IpAddr> {
             } else {
                 String::new()
             };
-            let is_loopback_iface =
-                (ifa.ifa_flags as libc::c_int & libc::IFF_LOOPBACK) != 0;
-            let is_pointopoint =
-                (ifa.ifa_flags as libc::c_int & libc::IFF_POINTOPOINT) != 0;
+            let is_loopback_iface = (ifa.ifa_flags as libc::c_int & libc::IFF_LOOPBACK) != 0;
+            let is_pointopoint = (ifa.ifa_flags as libc::c_int & libc::IFF_POINTOPOINT) != 0;
             if !is_loopback_iface
                 && !is_pointopoint
                 && !is_likely_tunnel_interface(&name)
@@ -269,10 +267,7 @@ mod tests {
 
     #[test]
     fn pick_primary_skips_loopback() {
-        let addrs = vec![
-            "127.0.0.1:8888".to_string(),
-            "192.168.1.5:8888".to_string(),
-        ];
+        let addrs = vec!["127.0.0.1:8888".to_string(), "192.168.1.5:8888".to_string()];
         assert_eq!(
             pick_primary_address(&addrs).as_deref(),
             Some("192.168.1.5:8888")

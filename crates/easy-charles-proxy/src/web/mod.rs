@@ -20,6 +20,7 @@ use bytes::Bytes;
 use easy_charles_core::storage::SessionStore;
 use http::header::CONTENT_TYPE;
 use http::{Method, Request, Response, StatusCode};
+use http_body_util::BodyExt;
 use hyper::body::Incoming;
 
 use crate::runtime::ProxyRuntime;
@@ -41,6 +42,7 @@ pub(crate) fn is_local_path(path: &str) -> bool {
             | "/__easy_charles_api/export"
             | "/__easy_charles_api/qr"
             | "/__easy_charles_api/status"
+            | "/__easy_charles_api/throttle"
     ) || path.starts_with("/__easy_charles_api/sessions/")
         || path.starts_with("/.well-known/")
 }
@@ -76,6 +78,12 @@ where
         (Method::GET, "/__easy_charles_api/qr") => api::qr(&query),
         (Method::GET, "/__easy_charles_api/status") => api::status(runtime, local_addr),
         (Method::GET, "/__easy_charles_api/events") => Ok(events::handle(runtime)),
+        (Method::GET, "/__easy_charles_api/throttle") => api::throttle_get(runtime),
+        (Method::PUT, "/__easy_charles_api/throttle") => {
+            let body_bytes = request.into_body().collect().await?.to_bytes();
+            let body_str = std::str::from_utf8(&body_bytes).unwrap_or("");
+            api::throttle_put(runtime, body_str)
+        }
         (Method::GET, _)
             if path.starts_with("/__easy_charles_api/sessions/") && path.ends_with("/body") =>
         {
@@ -213,7 +221,10 @@ mod tests {
             .expect("Cache-Control")
             .to_str()
             .unwrap();
-        assert!(cache.contains("no-store"), "expected no-store, got: {cache}");
+        assert!(
+            cache.contains("no-store"),
+            "expected no-store, got: {cache}"
+        );
 
         let frame = tokio::time::timeout(Duration::from_millis(500), response.body_mut().frame())
             .await
@@ -226,8 +237,14 @@ mod tests {
             text.contains("event: snapshot"),
             "first frame must be snapshot, got: {text}"
         );
-        assert!(text.contains("\"sessions\""), "snapshot must have sessions: {text}");
-        assert!(text.contains("\"devices\""), "snapshot must have devices: {text}");
+        assert!(
+            text.contains("\"sessions\""),
+            "snapshot must have sessions: {text}"
+        );
+        assert!(
+            text.contains("\"devices\""),
+            "snapshot must have devices: {text}"
+        );
     }
 
     #[tokio::test]
@@ -243,14 +260,12 @@ mod tests {
         let mut response = events::handle(&runtime);
 
         // Drain the snapshot frame first so we don't read it as the event.
-        let _snapshot = tokio::time::timeout(
-            Duration::from_millis(300),
-            response.body_mut().frame(),
-        )
-        .await
-        .expect("snapshot in time")
-        .expect("body open")
-        .expect("frame ok");
+        let _snapshot =
+            tokio::time::timeout(Duration::from_millis(300), response.body_mut().frame())
+                .await
+                .expect("snapshot in time")
+                .expect("body open")
+                .expect("frame ok");
 
         runtime.record_session(mk_session("xyz"));
 

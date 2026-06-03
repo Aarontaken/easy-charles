@@ -18,6 +18,7 @@ flate2 = "1"
 clap = { version = "4", features = ["derive"] }
 comfy-table = "7"
 http = "1"
+http-body = "1"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1", "server"] }
 hyper-rustls = { version = "0.27", features = ["http1", "ring", "webpki-roots"] }

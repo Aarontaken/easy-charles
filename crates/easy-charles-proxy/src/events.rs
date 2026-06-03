@@ -2,6 +2,7 @@
 //! SSE subscribers. Pure proxy-crate concern: core / CLI never see it.
 
 use easy_charles_core::model::SessionSummary;
+use easy_charles_core::throttle::ThrottleConfig;
 use serde::Serialize;
 use tokio::sync::broadcast;
 
@@ -42,6 +43,7 @@ pub enum ProxyEvent {
     /// etc.). The full record is included so subscribers can patch
     /// without a follow-up snapshot fetch.
     DeviceUpdated(ClientRecord),
+    ThrottleUpdated(ThrottleConfig),
 }
 
 /// Multi-producer, multi-consumer broadcast bus. Lossy by design:
@@ -85,6 +87,7 @@ impl EventBus {
 mod tests {
     use super::*;
     use easy_charles_core::model::SessionSummary;
+    use easy_charles_core::throttle::ThrottleConfig;
 
     fn mk_summary(id: &str) -> SessionSummary {
         SessionSummary {
@@ -115,10 +118,7 @@ mod tests {
         let ea = a.recv().await.expect("a got event");
         let eb = b.recv().await.expect("b got event");
         match (ea, eb) {
-            (
-                ProxyEvent::SessionCreated(sa),
-                ProxyEvent::SessionCreated(sb),
-            ) => {
+            (ProxyEvent::SessionCreated(sa), ProxyEvent::SessionCreated(sb)) => {
                 assert_eq!(sa.id, "abc");
                 assert_eq!(sb.id, "abc");
             }

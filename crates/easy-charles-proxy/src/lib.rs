@@ -23,6 +23,7 @@ mod fdlimit;
 mod forward;
 mod qr;
 mod runtime;
+mod throttle;
 mod time;
 mod upstream;
 mod util;

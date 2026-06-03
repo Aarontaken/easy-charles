@@ -1,6 +1,6 @@
 use std::net::SocketAddr;
 
-use http::{Response, StatusCode, header::CACHE_CONTROL};
+use http::{header::CACHE_CONTROL, Response, StatusCode};
 
 use crate::ProxyBody;
 

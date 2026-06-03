@@ -71,8 +71,8 @@ fn prepare_buffered_response(
     content_encoding: Option<&str>,
     max_body_bytes: usize,
 ) -> BufferedResponseParts {
-    let preview_bytes = decompress_body(&wire_bytes, content_encoding)
-        .unwrap_or_else(|_| wire_bytes.clone());
+    let preview_bytes =
+        decompress_body(&wire_bytes, content_encoding).unwrap_or_else(|_| wire_bytes.clone());
     let response_body_preview = preview_body(&preview_bytes, max_body_bytes);
     BufferedResponseParts {
         stored_headers: response_headers_raw.clone(),
@@ -191,9 +191,11 @@ where
     } = meta;
 
     // --- upstream request with timeout ---
-    let response_result =
-        tokio::time::timeout(UPSTREAM_RESPONSE_TIMEOUT, runtime.client.request(upstream_request))
-            .await;
+    let response_result = tokio::time::timeout(
+        UPSTREAM_RESPONSE_TIMEOUT,
+        runtime.client.request(upstream_request),
+    )
+    .await;
 
     let response_result = match response_result {
         Ok(inner) => inner,
@@ -494,13 +496,19 @@ where
     // phone drops the connection before the server responds, the task keeps
     // running and updates the session with the final result.
     let (tx, rx) = oneshot::channel();
-    tokio::spawn(do_upstream_and_record(Arc::clone(runtime), upstream_request, meta, tx));
+    tokio::spawn(do_upstream_and_record(
+        Arc::clone(runtime),
+        upstream_request,
+        meta,
+        tx,
+    ));
 
-    // Await the response via the channel. If the client disconnects and hyper
-    // cancels this future, the `rx` is dropped but the spawned task continues.
-    Ok(rx.await.unwrap_or_else(|_| gateway_error_response()))
+    // Wrap the response body with throttling when enabled.
+    let response = rx.await.unwrap_or_else(|_| gateway_error_response());
+    let (parts, body) = response.into_parts();
+    let throttled = crate::throttle::ThrottledBody::new(body, runtime.throttle.clone());
+    Ok(http::Response::from_parts(parts, throttled.boxed()))
 }
-
 #[cfg(test)]
 mod tests {
     use super::{describe_error_chain, prepare_buffered_response};
@@ -543,12 +551,21 @@ mod tests {
         let parts = prepare_buffered_response(headers, wire.clone(), Some("gzip"), 1024 * 1024);
 
         assert_eq!(parts.client_body, wire);
-        assert_eq!(has_header(&parts.client_headers, "Transfer-Encoding"), Some("chunked"));
-        assert_eq!(has_header(&parts.client_headers, "Content-Encoding"), Some("gzip"));
+        assert_eq!(
+            has_header(&parts.client_headers, "Transfer-Encoding"),
+            Some("chunked")
+        );
+        assert_eq!(
+            has_header(&parts.client_headers, "Content-Encoding"),
+            Some("gzip")
+        );
         assert!(has_header(&parts.client_headers, "Content-Length").is_none());
 
         assert_eq!(parts.response_body_preview.text, plain);
-        assert_eq!(has_header(&parts.stored_headers, "Transfer-Encoding"), Some("chunked"));
+        assert_eq!(
+            has_header(&parts.stored_headers, "Transfer-Encoding"),
+            Some("chunked")
+        );
     }
 
     #[test]

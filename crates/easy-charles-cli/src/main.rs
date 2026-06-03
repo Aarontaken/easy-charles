@@ -12,7 +12,9 @@ use clap::Parser;
 use easy_charles_core::config::{ClientMatcher, ProxyConfig, UpstreamProxyConfig};
 use easy_charles_core::model::{Session, SessionSummary};
 use easy_charles_core::storage::MemorySessionStore;
-use easy_charles_proxy::addr::{detected_lan_endpoints, pick_primary_address, phone_proxy_addresses};
+use easy_charles_proxy::addr::{
+    detected_lan_endpoints, phone_proxy_addresses, pick_primary_address,
+};
 use easy_charles_proxy::ProxyRuntime;
 use rustls::crypto::ring;
 
@@ -148,7 +150,10 @@ async fn start_command(
 
     if loopback_only {
         println!();
-        println!("web UI (this Mac only) → http://127.0.0.1:{}/app", parse_listen_port(&listen));
+        println!(
+            "web UI (this Mac only) → http://127.0.0.1:{}/app",
+            parse_listen_port(&listen)
+        );
         if !lan_hint.is_empty() {
             println!();
             println!(

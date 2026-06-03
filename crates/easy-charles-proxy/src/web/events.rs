@@ -123,6 +123,10 @@ fn encode_proxy_event(event: &ProxyEvent) -> Bytes {
             serde_json::to_string(summary).unwrap_or_else(|_| "{}".into()),
         ),
         ProxyEvent::SessionsCleared => ("sessions-cleared", "{}".to_string()),
+        ProxyEvent::ThrottleUpdated(config) => (
+            "throttle-updated",
+            serde_json::to_string(config).unwrap_or_else(|_| "{}".into()),
+        ),
         ProxyEvent::DeviceUpdated(record) => (
             "device-updated",
             serde_json::to_string(&device_record_to_wire_json(record))
