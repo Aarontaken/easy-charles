@@ -53,6 +53,10 @@ pub struct Session {
     pub response_headers: Vec<Header>,
     pub response_body_preview: BodyPreview,
     pub error: Option<String>,
+    /// WebSocket messages captured during this connection.
+    /// `None` for regular HTTP requests; `Some(vec![])` for a
+    /// pending WS connection before any messages arrive.
+    pub ws_messages: Option<Vec<WsMessage>>,
 }
 
 impl Session {
@@ -211,4 +215,39 @@ pub fn parse_content_type(headers: &[Header]) -> Option<String> {
         }
     }
     None
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WsMessage {
+    /// Per-connection auto-incrementing frame number.
+    pub id: u64,
+    /// RFC3339 timestamp when the frame was captured.
+    pub timestamp: String,
+    /// Direction of the message.
+    pub direction: WsDirection,
+    /// WebSocket opcode.
+    pub opcode: WsOpcode,
+    /// Raw payload size in bytes.
+    pub payload_size: u64,
+    /// Preview of the payload. Tail-truncated text for text messages,
+    /// hex dump for binary.
+    #[serde(flatten)]
+    pub payload_preview: BodyPreview,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WsDirection {
+    ClientToServer,
+    ServerToClient,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WsOpcode {
+    Text,
+    Binary,
+    Close,
+    Ping,
+    Pong,
 }

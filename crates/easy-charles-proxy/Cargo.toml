@@ -27,6 +27,7 @@ tokio-stream = { workspace = true }
 tower-service.workspace = true
 url.workspace = true
 uuid.workspace = true
+tokio-tungstenite.workspace = true
 
 [dev-dependencies]
 tempfile = "3"
