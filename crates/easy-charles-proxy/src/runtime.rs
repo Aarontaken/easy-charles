@@ -442,6 +442,24 @@ where
         return handle_connect(request, client_addr, runtime).await;
     }
 
+    // --- WebSocket upgrade detection ---
+    if let Some(upgrade) = request
+        .headers()
+        .get(http::header::UPGRADE)
+        .and_then(|v| v.to_str().ok())
+    {
+        if upgrade.eq_ignore_ascii_case("websocket") {
+            return crate::websocket::handle_websocket_upgrade(
+                &runtime,
+                request,
+                client_addr,
+                "ws",
+                None,
+            )
+            .await;
+        }
+    }
+
     crate::forward::forward_request(&runtime, request, client_addr, "http".to_string(), None).await
 }
 
@@ -556,6 +574,7 @@ pub(crate) mod test_helpers {
                 summary: String::new(),
                 text: String::new(),
             },
+            ws_messages: None,
             error: None,
         }
     }

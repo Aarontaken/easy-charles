@@ -161,6 +161,7 @@ fn pending_session(meta: &RequestMeta) -> Session {
         request_body_preview: meta.request_body_preview.clone(),
         response_headers: vec![],
         response_body_preview: empty_body_preview(),
+        ws_messages: None,
         error: None,
     }
 }
@@ -219,7 +220,8 @@ where
                 request_body_preview,
                 response_headers: vec![],
                 response_body_preview: empty_body_preview(),
-                error: Some(description.clone()),
+                ws_messages: None,
+        error: Some(description.clone()),
             });
             return web::response(
                 StatusCode::GATEWAY_TIMEOUT,
@@ -273,7 +275,8 @@ where
                         request_body_preview,
                         response_headers: vec![],
                         response_body_preview: empty_body_preview(),
-                        error: Some(description.clone()),
+                        ws_messages: None,
+        error: Some(description.clone()),
                     });
                     return web::response(
                         StatusCode::BAD_GATEWAY,
@@ -302,7 +305,8 @@ where
                         request_body_preview,
                         response_headers: vec![],
                         response_body_preview: empty_body_preview(),
-                        error: Some(description.clone()),
+                        ws_messages: None,
+        error: Some(description.clone()),
                     });
                     return web::response(
                         StatusCode::GATEWAY_TIMEOUT,
@@ -335,7 +339,8 @@ where
                 request_body_preview,
                 response_headers: parts.stored_headers,
                 response_body_preview: parts.response_body_preview,
-                error: None,
+                ws_messages: None,
+        error: None,
             });
 
             let mut builder = Response::builder().status(status);
@@ -363,7 +368,8 @@ where
                 request_body_preview,
                 response_headers: vec![],
                 response_body_preview: empty_body_preview(),
-                error: Some(description.clone()),
+                ws_messages: None,
+        error: Some(description.clone()),
             });
 
             web::response(
