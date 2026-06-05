@@ -25,6 +25,10 @@ Useful flags:
 - `--upstream-proxy HOST:PORT` — forward all captured traffic through an
   existing proxy (ClashX / Surge / mihomo). Required when an existing
   TUN-mode tool would otherwise re-intercept easy-charles itself.
+- `--max-sessions N` — cap the number of captured sessions retained in memory
+  (default `5000`).
+- `--max-body-bytes SIZE` — cap per-direction body preview memory; supports
+  `k`, `m`, `g` suffixes (default `1m`). Uploads/downloads still stream through.
 - `--ready-file PATH` — write a small JSON file (atomically) once the
   daemon is bound, so an automation agent can poll and then read the
   effective `primary_address`, `listen`, `cert_url`, and `pid`.

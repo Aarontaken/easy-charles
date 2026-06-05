@@ -1,6 +1,9 @@
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use easy_charles_core::config::DEFAULT_MAX_SESSIONS;
+
+use crate::parse_byte_size;
 
 /// Shared flags for starting the capture proxy.
 #[derive(Debug, Args, Clone)]
@@ -18,6 +21,17 @@ pub struct RunArgs {
     /// Do NOT open the WebUI in the default browser after startup.
     #[arg(long = "no-open", default_value_t = false)]
     pub no_open: bool,
+    /// Maximum captured sessions kept in memory.
+    #[arg(long = "max-sessions", default_value_t = DEFAULT_MAX_SESSIONS)]
+    pub max_sessions: usize,
+    /// Maximum request/response body preview bytes kept per direction.
+    /// Accepts raw bytes or k/m/g suffixes, e.g. 256k, 1m.
+    #[arg(
+        long = "max-body-bytes",
+        default_value = "1m",
+        value_parser = parse_byte_size
+    )]
+    pub max_body_bytes: usize,
     /// Atomically write a JSON readiness payload to PATH once bound.
     #[arg(long, value_name = "PATH")]
     pub ready_file: Option<PathBuf>,

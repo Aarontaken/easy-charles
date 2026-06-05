@@ -1,6 +1,10 @@
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::PathBuf;
 
+pub const DEFAULT_MAX_BODY_BYTES: usize = 1024 * 1024;
+pub const DEFAULT_MAX_WIRE_BODY_BYTES: usize = 16 * 1024 * 1024;
+pub const DEFAULT_MAX_SESSIONS: usize = 5_000;
+
 #[derive(Debug, Clone)]
 pub struct ProxyConfig {
     pub listen_addr: String,
@@ -142,9 +146,9 @@ impl Default for ProxyConfig {
     fn default() -> Self {
         Self {
             listen_addr: "0.0.0.0:8888".to_string(),
-            max_body_bytes: 1024 * 1024,
-            max_wire_body_bytes: 16 * 1024 * 1024,
-            max_sessions: 5_000,
+            max_body_bytes: DEFAULT_MAX_BODY_BYTES,
+            max_wire_body_bytes: DEFAULT_MAX_WIRE_BODY_BYTES,
+            max_sessions: DEFAULT_MAX_SESSIONS,
             data_dir: PathBuf::from(".easy-charles"),
             upstream_proxy: None,
             client_allowlist: Vec::new(),

@@ -87,6 +87,8 @@ async fn main() -> std::process::ExitCode {
         run_args.upstream_proxy,
         run_args.allow_client,
         run_args.no_open,
+        run_args.max_sessions,
+        run_args.max_body_bytes,
         run_args.ready_file,
     )
     .await
@@ -106,6 +108,8 @@ async fn start_command(
     upstream_proxy: Option<String>,
     allow_client: Vec<String>,
     no_open: bool,
+    max_sessions: usize,
+    max_body_bytes: usize,
     ready_file: Option<PathBuf>,
 ) -> Result<()> {
     let upstream_proxy = upstream_proxy
@@ -127,10 +131,14 @@ async fn start_command(
 
     let config = ProxyConfig {
         listen_addr: listen.clone(),
+        max_body_bytes,
+        max_sessions,
         upstream_proxy: upstream_proxy.clone(),
         client_allowlist: client_allowlist.clone(),
         ..ProxyConfig::default()
     };
+    let configured_max_sessions = config.max_sessions;
+    let configured_max_body_bytes = config.max_body_bytes;
     let store = Arc::new(MemorySessionStore::new(config.max_sessions));
     let runtime = ProxyRuntime::new(config, store)?;
     let suggested = runtime.suggested_bind_addresses();
@@ -147,6 +155,11 @@ async fn start_command(
     if let Some(upstream) = &upstream_proxy {
         println!("upstream proxy: {}", upstream.addr());
     }
+    println!(
+        "capture memory: max sessions {}, body preview {}",
+        configured_max_sessions,
+        format_byte_size(configured_max_body_bytes)
+    );
 
     if loopback_only {
         println!();
@@ -263,6 +276,41 @@ fn parse_listen_port(listen: &str) -> u16 {
         .rsplit_once(':')
         .and_then(|(_, p)| p.parse().ok())
         .unwrap_or(8888)
+}
+
+pub(crate) fn parse_byte_size(raw: &str) -> Result<usize, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("value must not be empty".to_string());
+    }
+    let (digits, multiplier) = match trimmed.as_bytes().last().copied() {
+        Some(b'k' | b'K') => (&trimmed[..trimmed.len() - 1], 1024usize),
+        Some(b'm' | b'M') => (&trimmed[..trimmed.len() - 1], 1024usize * 1024),
+        Some(b'g' | b'G') => (&trimmed[..trimmed.len() - 1], 1024usize * 1024 * 1024),
+        _ => (trimmed, 1usize),
+    };
+    let value = digits
+        .trim()
+        .parse::<usize>()
+        .map_err(|_| format!("'{raw}' is not a byte size"))?;
+    value
+        .checked_mul(multiplier)
+        .ok_or_else(|| format!("'{raw}' is too large"))
+}
+
+fn format_byte_size(bytes: usize) -> String {
+    const GIB: usize = 1024 * 1024 * 1024;
+    const MIB: usize = 1024 * 1024;
+    const KIB: usize = 1024;
+    if bytes % GIB == 0 && bytes >= GIB {
+        format!("{}g", bytes / GIB)
+    } else if bytes % MIB == 0 && bytes >= MIB {
+        format!("{}m", bytes / MIB)
+    } else if bytes % KIB == 0 && bytes >= KIB {
+        format!("{}k", bytes / KIB)
+    } else {
+        format!("{bytes}b")
+    }
 }
 
 fn cert_export(out: PathBuf) -> Result<()> {
@@ -426,4 +474,26 @@ async fn status_command(server: String, json: bool) -> Result<(), exit::CliError
     };
     println!("{}", output::render_status(&value, mode)?);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{format_byte_size, parse_byte_size};
+
+    #[test]
+    fn parses_byte_size_suffixes() {
+        assert_eq!(parse_byte_size("512").unwrap(), 512);
+        assert_eq!(parse_byte_size("256k").unwrap(), 256 * 1024);
+        assert_eq!(parse_byte_size("2M").unwrap(), 2 * 1024 * 1024);
+        assert_eq!(parse_byte_size("1g").unwrap(), 1024 * 1024 * 1024);
+        assert!(parse_byte_size("").is_err());
+        assert!(parse_byte_size("abc").is_err());
+    }
+
+    #[test]
+    fn formats_byte_size_compactly() {
+        assert_eq!(format_byte_size(512), "512b");
+        assert_eq!(format_byte_size(256 * 1024), "256k");
+        assert_eq!(format_byte_size(2 * 1024 * 1024), "2m");
+    }
 }

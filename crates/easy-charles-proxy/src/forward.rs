@@ -1,9 +1,11 @@
 //! Forwards a captured request to its real upstream and records the
 //! request/response pair as a [`Session`].
 
-use std::io::Read as _;
+use std::io::{self, Read as _};
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
@@ -11,7 +13,8 @@ use easy_charles_core::model::{BodyPreview, Session};
 use easy_charles_core::storage::SessionStore;
 use http::header::HOST;
 use http::{Request, Response, StatusCode};
-use http_body_util::{BodyExt, Limited};
+use http_body::{Body, Frame, SizeHint};
+use http_body_util::BodyExt;
 use hyper::body::Incoming;
 use tokio::sync::oneshot;
 use uuid::Uuid;
@@ -27,10 +30,6 @@ use crate::ProxyBody;
 
 /// How long to wait for the upstream to send back the first response byte.
 const UPSTREAM_RESPONSE_TIMEOUT: Duration = Duration::from_secs(30);
-/// How long to wait for the upstream to finish streaming the response body
-/// after the headers have arrived.
-const UPSTREAM_BODY_TIMEOUT: Duration = Duration::from_secs(30);
-
 /// Decompress `data` according to the `Content-Encoding` value (WebUI preview only).
 ///
 /// Supports `gzip`, `x-gzip`, and `deflate`. Any other encoding (including
@@ -58,6 +57,7 @@ fn decompress_body(data: &[u8], encoding: Option<&str>) -> std::io::Result<bytes
 ///
 /// The MITM client must receive the wire body and original headers unchanged.
 /// Only the WebUI preview is decompressed.
+#[cfg(test)]
 struct BufferedResponseParts {
     stored_headers: Vec<easy_charles_core::model::Header>,
     response_body_preview: BodyPreview,
@@ -65,6 +65,7 @@ struct BufferedResponseParts {
     client_body: bytes::Bytes,
 }
 
+#[cfg(test)]
 fn prepare_buffered_response(
     response_headers_raw: Vec<easy_charles_core::model::Header>,
     wire_bytes: bytes::Bytes,
@@ -80,6 +81,366 @@ fn prepare_buffered_response(
         client_headers: response_headers_raw,
         client_body: wire_bytes,
     }
+}
+
+struct StreamingCaptureBody<S>
+where
+    S: SessionStore + 'static,
+{
+    inner: Incoming,
+    runtime: Arc<ProxyRuntime<S>>,
+    request_id: String,
+    started_at_str: String,
+    started_at: Instant,
+    client_addr: SocketAddr,
+    scheme: String,
+    method: String,
+    host: String,
+    port: u16,
+    path: String,
+    status_code: u16,
+    request_headers: Vec<easy_charles_core::model::Header>,
+    request_body_preview: BodyPreview,
+    response_headers: Vec<easy_charles_core::model::Header>,
+    content_encoding: Option<String>,
+    max_body_bytes: usize,
+    max_capture_bytes: usize,
+    captured: Vec<u8>,
+    total_wire_size: usize,
+    capture_truncated: bool,
+    finished: bool,
+}
+
+#[derive(Clone)]
+struct SharedBodyCapture {
+    inner: Arc<Mutex<BodyCaptureState>>,
+}
+
+struct BodyCaptureState {
+    max_body_bytes: usize,
+    captured: Vec<u8>,
+    total_size: usize,
+    truncated: bool,
+    finished: bool,
+}
+
+impl SharedBodyCapture {
+    fn new(max_body_bytes: usize) -> Self {
+        Self {
+            inner: Arc::new(Mutex::new(BodyCaptureState {
+                max_body_bytes,
+                captured: Vec::new(),
+                total_size: 0,
+                truncated: false,
+                finished: false,
+            })),
+        }
+    }
+
+    fn capture_chunk(&self, chunk: &bytes::Bytes) {
+        let mut state = self.inner.lock().expect("body capture poisoned");
+        state.total_size = state.total_size.saturating_add(chunk.len());
+        let remaining = state.max_body_bytes.saturating_sub(state.captured.len());
+        if remaining == 0 {
+            state.truncated = true;
+            return;
+        }
+        let take = remaining.min(chunk.len());
+        state.captured.extend_from_slice(&chunk[..take]);
+        if take < chunk.len() {
+            state.truncated = true;
+        }
+    }
+
+    fn finish(&self) {
+        let mut state = self.inner.lock().expect("body capture poisoned");
+        state.finished = true;
+    }
+
+    fn preview(&self) -> BodyPreview {
+        let state = self.inner.lock().expect("body capture poisoned");
+        preview_body_with_size(
+            &state.captured,
+            state.total_size,
+            state.truncated,
+            state.max_body_bytes,
+        )
+    }
+}
+
+struct RequestCaptureBody<B> {
+    inner: B,
+    capture: SharedBodyCapture,
+    finished: bool,
+}
+
+impl<B> RequestCaptureBody<B> {
+    fn new(inner: B, capture: SharedBodyCapture) -> Self {
+        Self {
+            inner,
+            capture,
+            finished: false,
+        }
+    }
+
+    fn finish(&mut self) {
+        if !self.finished {
+            self.finished = true;
+            self.capture.finish();
+        }
+    }
+}
+
+impl<B> Drop for RequestCaptureBody<B> {
+    fn drop(&mut self) {
+        self.finish();
+    }
+}
+
+impl<B> Body for RequestCaptureBody<B>
+where
+    B: Body<Data = bytes::Bytes> + Unpin,
+    B::Error: std::error::Error + 'static,
+{
+    type Data = bytes::Bytes;
+    type Error = io::Error;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Self::Data>, Self::Error>>> {
+        match Pin::new(&mut self.inner).poll_frame(cx) {
+            Poll::Ready(Some(Ok(frame))) => {
+                if frame.is_data() {
+                    let data = frame.into_data().expect("checked is_data");
+                    self.capture.capture_chunk(&data);
+                    Poll::Ready(Some(Ok(Frame::data(data))))
+                } else {
+                    Poll::Ready(Some(Ok(frame.map_data(|data| data))))
+                }
+            }
+            Poll::Ready(Some(Err(error))) => {
+                let description = describe_error_chain(&error);
+                self.finish();
+                Poll::Ready(Some(Err(io::Error::new(io::ErrorKind::Other, description))))
+            }
+            Poll::Ready(None) => {
+                self.finish();
+                Poll::Ready(None)
+            }
+            Poll::Pending => Poll::Pending,
+        }
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.finished || self.inner.is_end_stream()
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        self.inner.size_hint()
+    }
+}
+
+impl<S> StreamingCaptureBody<S>
+where
+    S: SessionStore + 'static,
+{
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        inner: Incoming,
+        runtime: Arc<ProxyRuntime<S>>,
+        request_id: String,
+        started_at_str: String,
+        started_at: Instant,
+        client_addr: SocketAddr,
+        scheme: String,
+        method: String,
+        host: String,
+        port: u16,
+        path: String,
+        status_code: u16,
+        request_headers: Vec<easy_charles_core::model::Header>,
+        request_body_preview: BodyPreview,
+        response_headers: Vec<easy_charles_core::model::Header>,
+        content_encoding: Option<String>,
+        max_body_bytes: usize,
+        max_wire_body_bytes: usize,
+    ) -> Self {
+        let max_capture_bytes = if content_encoding.is_some() {
+            max_wire_body_bytes
+        } else {
+            max_body_bytes
+        };
+        Self {
+            inner,
+            runtime,
+            request_id,
+            started_at_str,
+            started_at,
+            client_addr,
+            scheme,
+            method,
+            host,
+            port,
+            path,
+            status_code,
+            request_headers,
+            request_body_preview,
+            response_headers,
+            content_encoding,
+            max_body_bytes,
+            max_capture_bytes,
+            captured: Vec::new(),
+            total_wire_size: 0,
+            capture_truncated: false,
+            finished: false,
+        }
+    }
+
+    fn capture_chunk(&mut self, chunk: &bytes::Bytes) {
+        self.total_wire_size = self.total_wire_size.saturating_add(chunk.len());
+        let remaining = self.max_capture_bytes.saturating_sub(self.captured.len());
+        if remaining == 0 {
+            self.capture_truncated = true;
+            return;
+        }
+        let take = remaining.min(chunk.len());
+        self.captured.extend_from_slice(&chunk[..take]);
+        if take < chunk.len() {
+            self.capture_truncated = true;
+        }
+    }
+
+    fn finish(&mut self, error: Option<String>) {
+        if self.finished {
+            return;
+        }
+        self.finished = true;
+        let response_body_preview = response_preview_from_capture(
+            &self.captured,
+            self.total_wire_size,
+            self.capture_truncated,
+            self.content_encoding.as_deref(),
+            self.max_body_bytes,
+        );
+        self.runtime.update_session(Session {
+            id: self.request_id.clone(),
+            started_at: self.started_at_str.clone(),
+            duration_ms: Some(self.started_at.elapsed().as_millis()),
+            client_addr: self.client_addr.to_string(),
+            scheme: self.scheme.clone(),
+            method: self.method.clone(),
+            host: self.host.clone(),
+            port: self.port,
+            path: self.path.clone(),
+            status_code: Some(self.status_code),
+            request_headers: self.request_headers.clone(),
+            request_body_preview: self.request_body_preview.clone(),
+            response_headers: self.response_headers.clone(),
+            response_body_preview,
+            ws_messages: None,
+            error,
+        });
+    }
+}
+
+impl<S> Drop for StreamingCaptureBody<S>
+where
+    S: SessionStore + 'static,
+{
+    fn drop(&mut self) {
+        if !self.finished {
+            self.finish(Some(
+                "response body stream ended before upstream completed".to_string(),
+            ));
+        }
+    }
+}
+
+impl<S> Body for StreamingCaptureBody<S>
+where
+    S: SessionStore + 'static,
+{
+    type Data = bytes::Bytes;
+    type Error = io::Error;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Self::Data>, Self::Error>>> {
+        match Pin::new(&mut self.inner).poll_frame(cx) {
+            Poll::Ready(Some(Ok(frame))) => {
+                if frame.is_data() {
+                    let data = frame.into_data().expect("checked is_data");
+                    self.capture_chunk(&data);
+                    Poll::Ready(Some(Ok(Frame::data(data))))
+                } else {
+                    Poll::Ready(Some(Ok(frame.map_data(|data| data))))
+                }
+            }
+            Poll::Ready(Some(Err(error))) => {
+                let description = describe_error_chain(&error);
+                self.finish(Some(description.clone()));
+                Poll::Ready(Some(Err(io::Error::new(io::ErrorKind::Other, description))))
+            }
+            Poll::Ready(None) => {
+                self.finish(None);
+                Poll::Ready(None)
+            }
+            Poll::Pending => Poll::Pending,
+        }
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.finished || self.inner.is_end_stream()
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        self.inner.size_hint()
+    }
+}
+
+fn response_preview_from_capture(
+    captured: &[u8],
+    total_wire_size: usize,
+    capture_truncated: bool,
+    content_encoding: Option<&str>,
+    max_body_bytes: usize,
+) -> BodyPreview {
+    if !capture_truncated {
+        let preview_bytes = decompress_body(captured, content_encoding)
+            .unwrap_or_else(|_| bytes::Bytes::copy_from_slice(captured));
+        return preview_body_with_size(&preview_bytes, preview_bytes.len(), false, max_body_bytes);
+    }
+
+    if content_encoding.is_some() {
+        return BodyPreview {
+            size: total_wire_size,
+            truncated: true,
+            is_binary: true,
+            summary: "compressed response preview truncated".to_string(),
+            text: captured
+                .iter()
+                .take(64)
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<Vec<_>>()
+                .join(" "),
+        };
+    }
+
+    preview_body_with_size(captured, total_wire_size, true, max_body_bytes)
+}
+
+fn preview_body_with_size(
+    body: &[u8],
+    actual_size: usize,
+    force_truncated: bool,
+    max_body_bytes: usize,
+) -> BodyPreview {
+    let mut preview = preview_body(body, max_body_bytes);
+    preview.size = actual_size;
+    preview.truncated = force_truncated || actual_size > max_body_bytes;
+    preview
 }
 
 /// Flatten an error chain into a single human-readable string.
@@ -119,7 +480,7 @@ struct RequestMeta {
     port: u16,
     path: String,
     request_headers: Vec<easy_charles_core::model::Header>,
-    request_body_preview: BodyPreview,
+    request_body_preview: SharedBodyCapture,
 }
 
 /// Perform the upstream HTTP round-trip, update the session, and send the
@@ -158,7 +519,7 @@ fn pending_session(meta: &RequestMeta) -> Session {
         path: meta.path.clone(),
         status_code: None,
         request_headers: meta.request_headers.clone(),
-        request_body_preview: meta.request_body_preview.clone(),
+        request_body_preview: meta.request_body_preview.preview(),
         response_headers: vec![],
         response_body_preview: empty_body_preview(),
         ws_messages: None,
@@ -217,11 +578,11 @@ where
                 path,
                 status_code: None,
                 request_headers,
-                request_body_preview,
+                request_body_preview: request_body_preview.preview(),
                 response_headers: vec![],
                 response_body_preview: empty_body_preview(),
                 ws_messages: None,
-        error: Some(description.clone()),
+                error: Some(description.clone()),
             });
             return web::response(
                 StatusCode::GATEWAY_TIMEOUT,
@@ -245,110 +606,32 @@ where
                 .and_then(|v| v.to_str().ok())
                 .map(|s| s.to_ascii_lowercase());
 
-            // --- response body with timeout ---
-            let wire_limit = runtime.config.max_wire_body_bytes;
-            let body_result = tokio::time::timeout(
-                UPSTREAM_BODY_TIMEOUT,
-                Limited::new(response.into_body(), wire_limit).collect(),
-            )
-            .await;
-            let wire_bytes = match body_result {
-                Ok(Ok(collected)) => collected.to_bytes(),
-                Ok(Err(e)) => {
-                    let description = if e.to_string().contains("limit") {
-                        format!("response body exceeds {wire_limit} byte limit")
-                    } else {
-                        describe_error_chain(e.as_ref())
-                    };
-                    runtime.update_session(Session {
-                        id: request_id,
-                        started_at: started_at_str.clone(),
-                        duration_ms: Some(started_at.elapsed().as_millis()),
-                        client_addr: client_addr.to_string(),
-                        scheme,
-                        method,
-                        host,
-                        port,
-                        path,
-                        status_code: Some(status.as_u16()),
-                        request_headers,
-                        request_body_preview,
-                        response_headers: vec![],
-                        response_body_preview: empty_body_preview(),
-                        ws_messages: None,
-        error: Some(description.clone()),
-                    });
-                    return web::response(
-                        StatusCode::BAD_GATEWAY,
-                        "text/plain; charset=utf-8",
-                        format!("proxy error: {description}"),
-                    )
-                    .unwrap_or_else(|_| gateway_error_response());
-                }
-                Err(_elapsed) => {
-                    let description = format!(
-                        "upstream timed out after {}s (reading response body)",
-                        UPSTREAM_BODY_TIMEOUT.as_secs()
-                    );
-                    runtime.update_session(Session {
-                        id: request_id,
-                        started_at: started_at_str.clone(),
-                        duration_ms: Some(started_at.elapsed().as_millis()),
-                        client_addr: client_addr.to_string(),
-                        scheme,
-                        method,
-                        host,
-                        port,
-                        path,
-                        status_code: Some(status.as_u16()),
-                        request_headers,
-                        request_body_preview,
-                        response_headers: vec![],
-                        response_body_preview: empty_body_preview(),
-                        ws_messages: None,
-        error: Some(description.clone()),
-                    });
-                    return web::response(
-                        StatusCode::GATEWAY_TIMEOUT,
-                        "text/plain; charset=utf-8",
-                        format!("proxy error: {description}"),
-                    )
-                    .unwrap_or_else(|_| gateway_error_response());
-                }
-            };
-
-            let parts = prepare_buffered_response(
-                response_headers_raw,
-                wire_bytes,
-                content_encoding.as_deref(),
-                runtime.config.max_body_bytes,
-            );
-
-            runtime.update_session(Session {
-                id: request_id,
-                started_at: started_at_str.clone(),
-                duration_ms: Some(started_at.elapsed().as_millis()),
-                client_addr: client_addr.to_string(),
+            let response_body = StreamingCaptureBody::new(
+                response.into_body(),
+                Arc::clone(runtime),
+                request_id,
+                started_at_str,
+                started_at,
+                client_addr,
                 scheme,
                 method,
                 host,
                 port,
                 path,
-                status_code: Some(status.as_u16()),
+                status.as_u16(),
                 request_headers,
-                request_body_preview,
-                response_headers: parts.stored_headers,
-                response_body_preview: parts.response_body_preview,
-                ws_messages: None,
-        error: None,
-            });
-
+                request_body_preview.preview(),
+                response_headers_raw.clone(),
+                content_encoding,
+                runtime.config.max_body_bytes,
+                runtime.config.max_wire_body_bytes,
+            );
             let mut builder = Response::builder().status(status);
-            for header in &parts.client_headers {
+            for header in &response_headers_raw {
                 builder = builder.header(&header.name, &header.value);
             }
             builder
-                .body(crate::proxy_body::fixed(parts.client_body))
+                .body(response_body.boxed())
                 .unwrap_or_else(|_| gateway_error_response())
         }
         Err(error) => {
@@ -365,11 +648,11 @@ where
                 path,
                 status_code: None,
                 request_headers,
-                request_body_preview,
+                request_body_preview: request_body_preview.preview(),
                 response_headers: vec![],
                 response_body_preview: empty_body_preview(),
                 ws_messages: None,
-        error: Some(description.clone()),
+                error: Some(description.clone()),
             });
 
             web::response(
@@ -438,20 +721,7 @@ where
     let started_at = Instant::now();
     let request_id = Uuid::new_v4().to_string();
 
-    // Read the request body while still connected to the client.
-    // Everything after this point is spawned independently.
     let (parts, body) = request.into_parts();
-    let wire_limit = runtime.config.max_wire_body_bytes;
-    let request_bytes = match Limited::new(body, wire_limit).collect().await {
-        Ok(collected) => collected.to_bytes(),
-        Err(error) => {
-            return web::response(
-                StatusCode::PAYLOAD_TOO_LARGE,
-                "text/plain; charset=utf-8",
-                format!("request body exceeds {wire_limit} byte limit: {error}"),
-            );
-        }
-    };
 
     let scheme = parts
         .uri
@@ -465,7 +735,7 @@ where
     let upstream_uri = build_upstream_uri(&scheme, &host, port, &path)?;
 
     let request_headers = headers_to_vec(&parts.headers);
-    let request_body_preview = preview_body(&request_bytes, runtime.config.max_body_bytes);
+    let request_body_preview = SharedBodyCapture::new(runtime.config.max_body_bytes);
 
     let mut builder = Request::builder()
         .method(parts.method.clone())
@@ -477,7 +747,8 @@ where
         }
     }
     builder = builder.header(HOST, host_header(&host, port, &scheme));
-    let upstream_request = builder.body(crate::proxy_body::fixed(request_bytes.clone()))?;
+    let upstream_body = RequestCaptureBody::new(body, request_body_preview.clone()).boxed();
+    let upstream_request = builder.body(upstream_body)?;
 
     let meta = RequestMeta {
         id: request_id,
@@ -517,7 +788,7 @@ where
 }
 #[cfg(test)]
 mod tests {
-    use super::{describe_error_chain, prepare_buffered_response};
+    use super::{describe_error_chain, prepare_buffered_response, response_preview_from_capture};
     use easy_charles_core::model::Header;
     use flate2::write::GzEncoder;
     use flate2::Compression;
@@ -572,6 +843,55 @@ mod tests {
             has_header(&parts.stored_headers, "Transfer-Encoding"),
             Some("chunked")
         );
+    }
+
+    #[test]
+    fn streaming_preview_truncates_large_plain_body_without_error() {
+        let preview = response_preview_from_capture(b"abcdef", 20, true, None, 6);
+
+        assert_eq!(preview.size, 20);
+        assert!(preview.truncated);
+        assert!(!preview.is_binary);
+        assert_eq!(preview.text, "abcdef");
+    }
+
+    #[test]
+    fn request_capture_tracks_large_upload_without_wire_limit_error() {
+        let capture = super::SharedBodyCapture::new(4);
+
+        capture.capture_chunk(&bytes::Bytes::from_static(b"abc"));
+        capture.capture_chunk(&bytes::Bytes::from_static(b"defgh"));
+        capture.finish();
+        let preview = capture.preview();
+
+        assert_eq!(preview.size, 8);
+        assert!(preview.truncated);
+        assert_eq!(preview.text, "abcd");
+    }
+
+    #[test]
+    fn streaming_preview_decodes_complete_gzip_body() {
+        let plain = "hello from gzip";
+        let wire = gzip_bytes(plain);
+
+        let preview = response_preview_from_capture(&wire, wire.len(), false, Some("gzip"), 1024);
+
+        assert_eq!(preview.size, plain.len());
+        assert!(!preview.truncated);
+        assert_eq!(preview.text, plain);
+    }
+
+    #[test]
+    fn streaming_preview_marks_truncated_compressed_body() {
+        let wire = gzip_bytes("this payload is bigger than the capture limit");
+
+        let preview = response_preview_from_capture(&wire[..8], wire.len(), true, Some("gzip"), 4);
+
+        assert_eq!(preview.size, wire.len());
+        assert!(preview.truncated);
+        assert!(preview.is_binary);
+        assert_eq!(preview.summary, "compressed response preview truncated");
+        assert!(!preview.text.is_empty());
     }
 
     #[test]

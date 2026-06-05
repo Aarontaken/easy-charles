@@ -162,7 +162,8 @@ human at the terminal or an automation agent:
 ```bash
 # Daemon control
 easy-charles start [--no-open] [--listen HOST:PORT] [--allow-client SPEC]
-                   [--upstream-proxy HOST:PORT] [--ready-file PATH]
+                   [--upstream-proxy HOST:PORT] [--max-sessions N]
+                   [--max-body-bytes SIZE] [--ready-file PATH]
 easy-charles cert export --out ca.pem
 
 # Probes (agent-friendly: --json + graded exit codes 0/2/3)
