@@ -764,6 +764,21 @@
       }
     }
 
+    function makeId(prefix = 'ec') {
+      const c = globalThis.crypto;
+      if (c?.randomUUID) return c.randomUUID();
+      const bytes = new Uint8Array(16);
+      if (c?.getRandomValues) {
+        c.getRandomValues(bytes);
+      } else {
+        for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+      }
+      bytes[6] = (bytes[6] & 0x0f) | 0x40;
+      bytes[8] = (bytes[8] & 0x3f) | 0x80;
+      const hex = [...bytes].map(b => b.toString(16).padStart(2, '0'));
+      return `${prefix}-${hex.slice(0, 4).join('')}-${hex.slice(4, 6).join('')}-${hex.slice(6, 8).join('')}-${hex.slice(8, 10).join('')}-${hex.slice(10).join('')}`;
+    }
+
     function dispatch(action) {
       const fn = reducers[action.type];
       if (!fn) {
@@ -869,7 +884,7 @@
     defineReducer('mute/add', (s, a) => {
       const dup = s.muteRules.some(r => r.kind === a.kind && r.pattern === a.pattern);
       if (dup) return s;
-      const rule = { id: crypto.randomUUID(), kind: a.kind, pattern: a.pattern, enabled: true, note: a.note ?? '', createdAt: Date.now() };
+      const rule = { id: makeId('mute'), kind: a.kind, pattern: a.pattern, enabled: true, note: a.note ?? '', createdAt: Date.now() };
       return { ...s, muteRules: [rule, ...s.muteRules] };
     }, { persist: ['muteRules'] });
     defineReducer('mute/remove', (s, a) => ({ ...s, muteRules: s.muteRules.filter(r => r.id !== a.id) }), { persist: ['muteRules'] });
@@ -1413,10 +1428,15 @@
     }
 
     function addMuteAndToast(rule, msg) {
+      const existed = (getState().muteRules ?? []).some(r => r.kind === rule.kind && r.pattern === rule.pattern);
       dispatch({ type: 'mute/add', kind: rule.kind, pattern: rule.pattern });
       state.muteRules = getState().muteRules;
       applyFilterAndRender();
       updateMuteCount();
+      if (existed) {
+        showToast(`已存在屏蔽规则: ${rule.pattern}`);
+        return;
+      }
       showToastWithUndo(msg, () => {
         const rules = getState().muteRules;
         const target = rules.find(r => r.kind === rule.kind && r.pattern === rule.pattern);
@@ -1438,6 +1458,54 @@
       const n = (getState().muteRules ?? []).filter(r => r.enabled).length;
       const span = document.getElementById('mute-count');
       if (span) span.textContent = n ? `· ${n}` : '';
+    }
+
+    function setSearchFilter(value) {
+      els.search.value = value;
+      state.search = value;
+      applyFilterAndRender();
+      fetchSessions();
+    }
+
+    function setOnlyType(type) {
+      dispatch({ type: 'view/toggleType', value: '' });
+      if (type) dispatch({ type: 'view/toggleType', value: type });
+      paintTypeChips();
+      applyFilterAndRender();
+      fetchSessions();
+    }
+
+    function typeFilterForSession(sessionOrRow) {
+      const mime = sessionOrRow?.response_content_type ?? sessionOrRow?.dataset?.mime ?? '';
+      const path = sessionOrRow?.path ?? sessionOrRow?.dataset?.path ?? '';
+      const scheme = sessionOrRow?.scheme ?? '';
+      const t = classifyType({ response_content_type: mime, path, scheme });
+      if (t.cls === 'vid' || t.cls === 'aud') return 'media';
+      if (t.cls === 'fnt') return 'font';
+      if (t.cls === 'oth') return 'other';
+      return t.cls;
+    }
+
+    function showOnlyDevice(ip) {
+      if (!ip) return;
+      state.offChips = new Set(state.devices.map(d => d.ip).filter(dip => dip !== ip));
+      persistOffChips();
+      renderDeviceStrip();
+      setSearchFilter(`device:${ip}`);
+    }
+
+    function hideDevice(ip) {
+      if (!ip) return;
+      const onCount = state.devices.filter(d => !state.offChips.has(d.ip)).length;
+      if (!state.offChips.has(ip) && onCount <= 1) {
+        showToast('至少保留一个设备可见');
+        return;
+      }
+      state.offChips.add(ip);
+      persistOffChips();
+      renderDeviceStrip();
+      applyFilterAndRender();
+      showToast(`已隐藏设备 ${ip}`);
     }
 
     // ---------- theme ----------
@@ -1866,13 +1934,13 @@
         const actBtn = e.target.closest('[data-act]');
         const row = e.target.closest('.table-row');
         if (!row) return;
-        if (actBtn) { handleRowAction(actBtn.dataset.act, row); e.stopPropagation(); return; }
+        if (actBtn) { handleRowAction(actBtn.dataset.act, row, actBtn); e.stopPropagation(); return; }
         if (state.selectedId === row.dataset.id) clearSelection();
         else selectSession(row.dataset.id);
       };
     }
 
-    function handleRowAction(act, row) {
+    function handleRowAction(act, row, btn) {
       const id = row.dataset.id;
       const host = row.dataset.host;
       const path = row.dataset.path;
@@ -1882,12 +1950,12 @@
       const session = state.sessions.find(s => s.id === id);
 
       switch (act) {
-        case 'filter-host':   els.search.value = `host:${host}`;     state.search = els.search.value; applyFilterAndRender(); break;
-        case 'filter-path':   els.search.value = `path:${path}`;     state.search = els.search.value; applyFilterAndRender(); break;
-        case 'filter-method': els.search.value = `method:${method}`; state.search = els.search.value; applyFilterAndRender(); break;
-        case 'filter-status': els.search.value = `status:${status}`; state.search = els.search.value; applyFilterAndRender(); break;
-        case 'filter-type':   showToast('类型过滤将在本轮稍后接入'); break;
-        case 'filter-device': showToast(`设备过滤已切到 ${device}（占位，实际由 chip 控制）`); break;
+        case 'filter-host':   setSearchFilter(`host:${host}`); break;
+        case 'filter-path':   setSearchFilter(`path:${path}`); break;
+        case 'filter-method': setSearchFilter(`method:${method}`); break;
+        case 'filter-status': setSearchFilter(`status:${status}`); break;
+        case 'filter-type':   setOnlyType(typeFilterForSession(row)); break;
+        case 'filter-device': showOnlyDevice(device); break;
         case 'mute-host': addMuteAndToast({ kind: 'host', pattern: row.dataset.host }, `屏蔽 host ${row.dataset.host}`); break;
         case 'mute-path': addMuteAndToast({ kind: 'path', pattern: row.dataset.path }, `屏蔽 path ${row.dataset.path}`); break;
         case 'copy-url':
@@ -1896,7 +1964,9 @@
         case 'copy-curl':
           if (session) loadDetailThen(id, (full) => { copyText(sessionToCurl(full)); showToast('已复制 cURL'); });
           break;
-        case 'row-more':      showToast('更多菜单将在 task 11 接入'); break;
+        case 'row-more':
+          loadDetailThen(id, (full) => showMoreMenu(btn, full));
+          break;
         default: console.warn('unhandled row action', act);
       }
     }
@@ -2006,7 +2076,11 @@
       if (e.target.closest('.ec-popover')) {
         const btn = e.target.closest('[data-act]');
         if (!btn) return;
-        handleCtxAction(btn.dataset.act);
+        if (e.target.closest('#row-more-menu')) {
+          handleMoreAction(btn.dataset.act, ROW_MORE._session);
+        } else {
+          handleCtxAction(btn.dataset.act);
+        }
         hideCtx();
       } else {
         hideCtx();
@@ -2020,13 +2094,13 @@
       switch (act) {
         case 'ctx-copy-host': copyText(ctx.host); showToast(`已复制 host`); break;
         case 'ctx-copy-path': copyText(ctx.path); showToast(`已复制 path`); break;
-        case 'ctx-filter-host':   els.search.value = `host:${ctx.host}`;     state.search = els.search.value; applyFilterAndRender(); break;
-        case 'ctx-filter-path':   els.search.value = `path:${ctx.path}`;     state.search = els.search.value; applyFilterAndRender(); break;
-        case 'ctx-filter-method': els.search.value = `method:${ctx.method}`; state.search = els.search.value; applyFilterAndRender(); break;
-        case 'ctx-filter-status': els.search.value = `status:${ctx.status}`; state.search = els.search.value; applyFilterAndRender(); break;
-        case 'ctx-filter-type':   showToast('类型过滤将在 task 16 接入'); break;
-        case 'ctx-filter-device': showToast(`设备过滤已切到 ${ctx.device}（占位）`); break;
-        case 'ctx-hide-device':   showToast(`隐藏设备 ${ctx.device}（占位）`); break;
+        case 'ctx-filter-host':   setSearchFilter(`host:${ctx.host}`); break;
+        case 'ctx-filter-path':   setSearchFilter(`path:${ctx.path}`); break;
+        case 'ctx-filter-method': setSearchFilter(`method:${ctx.method}`); break;
+        case 'ctx-filter-status': setSearchFilter(`status:${ctx.status}`); break;
+        case 'ctx-filter-type':   setOnlyType(typeFilterForSession(session)); break;
+        case 'ctx-filter-device': showOnlyDevice(ctx.device); break;
+        case 'ctx-hide-device':   hideDevice(ctx.device); break;
         case 'ctx-mute-host': addMuteAndToast({ kind: 'host', pattern: ctx.host }, `屏蔽 host ${ctx.host}`); break;
         case 'ctx-mute-path': addMuteAndToast({ kind: 'path', pattern: ctx.path }, `屏蔽 path ${ctx.path}`); break;
         case 'copy-url':
@@ -2326,15 +2400,10 @@
       const rect = btn.getBoundingClientRect();
       ROW_MORE._session = session;
       showCtxAt(ROW_MORE, items, rect.left, rect.bottom + 4);
-      ROW_MORE.onclick = (e) => {
-        const it = e.target.closest('[data-act]');
-        if (!it) return;
-        handleMoreAction(it.dataset.act, ROW_MORE._session);
-        hideCtx();
-      };
     }
 
     function handleMoreAction(act, s) {
+      if (!s) return;
       const url = `${s.scheme}://${s.host}:${s.port}${s.path}`;
       switch (act) {
         case 'more-copy-resp':
