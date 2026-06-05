@@ -411,7 +411,9 @@ where
 
     http1::Builder::new()
         .preserve_header_case(true)
-        .title_case_headers(true)
+        // Do not force Title-Case on response headers. Some Android SDKs
+        // incorrectly read OSS extension headers with case-sensitive keys
+        // (for example `x-oss-hash-crc64ecma` for multipart upload CRC).
         // Reclaim FDs from clients that open a TCP connection but never
         // send a request (browser preconnect, port scanners, hung peers).
         // `header_read_timeout` requires an installed timer; hyper panics

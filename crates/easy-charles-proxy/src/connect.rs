@@ -165,7 +165,8 @@ where
 
     http1::Builder::new()
         .preserve_header_case(true)
-        .title_case_headers(true)
+        // Preserve lower-case extension headers for clients that perform
+        // case-sensitive lookups despite HTTP header names being case-insensitive.
         // `header_read_timeout` requires an installed timer, otherwise
         // hyper panics the worker on the first request.
         .timer(TokioTimer::new())
