@@ -171,6 +171,7 @@ where
         .timer(TokioTimer::new())
         .header_read_timeout(TUNNEL_IDLE_TIMEOUT)
         .serve_connection(TokioIo::new(tls_stream), service)
+        .with_upgrades()
         .await?;
 
     Ok(())

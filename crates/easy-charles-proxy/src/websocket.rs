@@ -6,15 +6,17 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use easy_charles_core::model::{BodyPreview, Session, WsDirection, WsMessage, WsOpcode};
+use easy_charles_core::model::{BodyPreview, Header, Session, WsDirection, WsMessage, WsOpcode};
 use easy_charles_core::storage::SessionStore;
 use futures_util::{SinkExt, StreamExt};
-use http::{Request, Response, StatusCode};
+use http::{HeaderName, Request, Response, StatusCode};
 use http_body_util::BodyExt;
 use hyper::body::Incoming;
 use hyper::upgrade;
 use hyper_util::rt::TokioIo;
-use tokio_tungstenite::tungstenite::Message as WsMsg;
+use tokio_tungstenite::tungstenite::{
+    handshake::derive_accept_key, protocol::Role, Message as WsMsg,
+};
 use uuid::Uuid;
 
 use crate::events::ProxyEvent;
@@ -43,11 +45,27 @@ where
     let host_and_port_str = forced_host
         .clone()
         .unwrap_or_else(|| host_and_port(&parts.uri, &parts.headers).unwrap_or_default());
-    let (host, port) = parse_host_port(&host_and_port_str, scheme);
+    let upstream_scheme = match scheme {
+        "wss" => "https",
+        "ws" => "http",
+        other => other,
+    };
+    let (host, port) = parse_host_port(&host_and_port_str, upstream_scheme);
     let path = upstream_path(&parts.uri);
-    let upstream_uri = build_upstream_uri(scheme, &host, port, &path)?;
+    let upstream_uri = build_upstream_uri(upstream_scheme, &host, port, &path)?;
 
     let request_headers = headers_to_vec(&parts.headers);
+    let client_accept_key = parts
+        .headers
+        .get(http::header::SEC_WEBSOCKET_KEY)
+        .and_then(|v| v.to_str().ok())
+        .map(|key| derive_accept_key(key.as_bytes()))
+        .ok_or_else(|| anyhow::anyhow!("missing Sec-WebSocket-Key"))?;
+    let client_on_upgrade = parts
+        .extensions
+        .get::<upgrade::OnUpgrade>()
+        .cloned()
+        .ok_or_else(|| anyhow::anyhow!("missing client upgrade handle"))?;
     let request_id = Uuid::new_v4().to_string();
     let started_at_str = rfc3339_now();
     let started_at = Instant::now();
@@ -64,7 +82,7 @@ where
         port,
         path: path.clone(),
         status_code: Some(101),
-        request_headers,
+        request_headers: request_headers.clone(),
         request_body_preview: BodyPreview {
             size: 0,
             truncated: false,
@@ -91,9 +109,15 @@ where
         .uri(upstream_uri)
         .version(parts.version);
     for (name, value) in &parts.headers {
+        if should_skip_upstream_header(name) {
+            continue;
+        }
         builder = builder.header(name, value);
     }
-    builder = builder.header(http::header::HOST, host_header(&host, port, scheme));
+    builder = builder.header(
+        http::header::HOST,
+        host_header(&host, port, upstream_scheme),
+    );
     let upstream_request = builder
         .body(crate::proxy_body::empty())
         .map_err(|e| anyhow::anyhow!("build upstream WS request: {e}"))?;
@@ -106,61 +130,133 @@ where
         .map_err(|e| anyhow::anyhow!("upstream WS upgrade failed: {e}"))?;
 
     if upstream_response.status() != StatusCode::SWITCHING_PROTOCOLS {
-        // Upstream didn't upgrade — pass through the response.
+        // Upstream didn't upgrade — pass through the response and mark the WS
+        // session with the real upstream status instead of leaving it pending.
         let (resp_parts, resp_body) = upstream_response.into_parts();
+        let response_headers = headers_to_vec(&resp_parts.headers);
+        let status = resp_parts.status;
+        eprintln!(
+            "upstream WS upgrade for {host}:{port}{path} returned {}",
+            status.as_u16()
+        );
+        runtime.update_session(Session {
+            id: request_id,
+            started_at: started_at_str,
+            duration_ms: Some(started_at.elapsed().as_millis()),
+            client_addr: client_addr.to_string(),
+            scheme: scheme.to_string(),
+            method: parts.method.as_str().to_string(),
+            host,
+            port,
+            path,
+            status_code: Some(status.as_u16()),
+            request_headers,
+            request_body_preview: BodyPreview {
+                size: 0,
+                truncated: false,
+                is_binary: false,
+                summary: "empty".into(),
+                text: String::new(),
+            },
+            response_headers,
+            response_body_preview: BodyPreview {
+                size: 0,
+                truncated: false,
+                is_binary: false,
+                summary: "empty".into(),
+                text: String::new(),
+            },
+            error: Some(format!(
+                "upstream WebSocket upgrade returned {}",
+                status.as_u16()
+            )),
+            ws_messages: Some(Vec::new()),
+        });
         let body = resp_body
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))
             .boxed();
         return Ok(Response::from_parts(resp_parts, body));
     }
 
+    let upstream_protocol = upstream_response
+        .headers()
+        .get(http::header::SEC_WEBSOCKET_PROTOCOL)
+        .cloned();
     let upstream_upgraded = upgrade::on(upstream_response)
         .await
         .map_err(|e| anyhow::anyhow!("upstream upgrade failed: {e}"))?;
 
     // Build the 101 response to send back to the client.
-    let client_response = Response::builder()
+    let mut client_response_builder = Response::builder()
         .status(StatusCode::SWITCHING_PROTOCOLS)
+        .header(http::header::UPGRADE, "websocket")
+        .header(http::header::CONNECTION, "Upgrade")
+        .header(http::header::SEC_WEBSOCKET_ACCEPT, client_accept_key);
+    if let Some(protocol) = upstream_protocol {
+        client_response_builder =
+            client_response_builder.header(http::header::SEC_WEBSOCKET_PROTOCOL, protocol);
+    }
+    let client_response = client_response_builder
         .body(crate::proxy_body::empty())
         .unwrap();
 
-    // Upgrade the client side.
-    let client_upgraded = upgrade::on(client_response)
-        .await
-        .map_err(|e| anyhow::anyhow!("client upgrade failed: {e}"))?;
+    // Spawn the bidirectional relay loop. The client upgrade future only
+    // resolves after this handler returns the 101 response to hyper.
+    tokio::spawn({
+        let runtime = runtime.clone();
+        let scheme = scheme.to_string();
+        async move {
+            let client_upgraded = match client_on_upgrade.await {
+                Ok(upgraded) => upgraded,
+                Err(e) => {
+                    eprintln!("client upgrade failed: {e}");
+                    return;
+                }
+            };
 
-    // Build WebSocket streams using tokio-tungstenite.
-    let ws_client = tokio_tungstenite::accept_async(TokioIo::new(client_upgraded))
-        .await
-        .map_err(|e| anyhow::anyhow!("WS accept client: {e}"))?;
+            // Both HTTP upgrade handshakes are complete; wrap the raw streams
+            // without running a second WebSocket handshake.
+            let ws_client = tokio_tungstenite::WebSocketStream::from_raw_socket(
+                TokioIo::new(client_upgraded),
+                Role::Server,
+                None,
+            )
+            .await;
+            let ws_upstream = tokio_tungstenite::WebSocketStream::from_raw_socket(
+                TokioIo::new(upstream_upgraded),
+                Role::Client,
+                None,
+            )
+            .await;
 
-    let request_uri = format!("{}://{}:{}{}", scheme, host, port, path);
-    let ws_upstream = tokio_tungstenite::client_async(request_uri, TokioIo::new(upstream_upgraded))
-        .await
-        .map_err(|e| anyhow::anyhow!("WS connect upstream: {e}"))?
-        .0;
+            relay(
+                runtime,
+                request_id,
+                started_at_str,
+                started_at,
+                client_addr,
+                scheme,
+                host,
+                port,
+                path,
+                request_headers,
+                ws_client,
+                ws_upstream,
+            )
+            .await;
+        }
+    });
 
-    // Spawn the bidirectional relay loop.
-    tokio::spawn(relay(
-        runtime.clone(),
-        request_id,
-        started_at_str,
-        started_at,
-        client_addr,
-        scheme.to_string(),
-        host,
-        port,
-        path,
-        ws_client,
-        ws_upstream,
-    ));
+    // Return 101 to the caller. The actual upgraded connection is handled by
+    // the spawned relay task.
+    Ok(client_response)
+}
 
-    // Return 101 to the caller. The actual upgraded connection is handled
-    // by the spawned relay task.
-    Ok(Response::builder()
-        .status(StatusCode::SWITCHING_PROTOCOLS)
-        .body(crate::proxy_body::empty())
-        .unwrap())
+fn should_skip_upstream_header(name: &HeaderName) -> bool {
+    name == http::header::HOST
+        || name == http::header::SEC_WEBSOCKET_EXTENSIONS
+        || name.as_str().eq_ignore_ascii_case("proxy-connection")
+        || name.as_str().eq_ignore_ascii_case("proxy-authorization")
 }
 
 struct RelayState<S: SessionStore + 'static> {
@@ -173,6 +269,7 @@ struct RelayState<S: SessionStore + 'static> {
     host: String,
     port: u16,
     path: String,
+    request_headers: Vec<Header>,
     messages: Vec<WsMessage>,
     next_id: u64,
     total_payload_bytes: u64,
@@ -188,6 +285,7 @@ async fn relay<S>(
     host: String,
     port: u16,
     path: String,
+    request_headers: Vec<Header>,
     mut ws_client: tokio_tungstenite::WebSocketStream<TokioIo<hyper::upgrade::Upgraded>>,
     mut ws_upstream: tokio_tungstenite::WebSocketStream<TokioIo<hyper::upgrade::Upgraded>>,
 ) where
@@ -203,6 +301,7 @@ async fn relay<S>(
         host,
         port,
         path,
+        request_headers,
         messages: Vec::new(),
         next_id: 0,
         total_payload_bytes: 0,
@@ -309,20 +408,15 @@ impl<S: SessionStore + 'static> RelayState<S> {
                 evict_count += 1;
             }
             if evict_count > 0 {
-                eprintln!(
-                    "ws {} evicted {evict_count} old messages",
-                    self.session_id
-                );
+                eprintln!("ws {} evicted {evict_count} old messages", self.session_id);
             }
 
             self.messages.push(ws_msg.clone());
 
-            self.runtime
-                .events
-                .publish(ProxyEvent::WsMessageReceived {
-                    session_id: self.session_id.clone(),
-                    message: ws_msg,
-                });
+            self.runtime.events.publish(ProxyEvent::WsMessageReceived {
+                session_id: self.session_id.clone(),
+                message: ws_msg,
+            });
         }
 
         if let Err(e) = target.send(msg).await {
@@ -343,7 +437,7 @@ impl<S: SessionStore + 'static> RelayState<S> {
             port: self.port,
             path: self.path,
             status_code: Some(101),
-            request_headers: vec![],
+            request_headers: self.request_headers,
             request_body_preview: BodyPreview {
                 size: 0,
                 truncated: false,
@@ -363,10 +457,131 @@ impl<S: SessionStore + 'static> RelayState<S> {
             ws_messages: Some(self.messages),
         };
         self.runtime.update_session(session);
-        self.runtime
-            .events
-            .publish(ProxyEvent::WsConnectionClosed {
-                session_id: self.session_id,
-            });
+        self.runtime.events.publish(ProxyEvent::WsConnectionClosed {
+            session_id: self.session_id,
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio_tungstenite::tungstenite::protocol::Role;
+
+    use super::*;
+
+    #[test]
+    fn filters_headers_that_break_upstream_websocket_handshake() {
+        assert!(should_skip_upstream_header(&http::header::HOST));
+        assert!(should_skip_upstream_header(
+            &http::header::SEC_WEBSOCKET_EXTENSIONS
+        ));
+        assert!(should_skip_upstream_header(&HeaderName::from_static(
+            "proxy-connection"
+        )));
+        assert!(should_skip_upstream_header(&HeaderName::from_static(
+            "proxy-authorization"
+        )));
+        assert!(!should_skip_upstream_header(
+            &http::header::SEC_WEBSOCKET_KEY
+        ));
+        assert!(!should_skip_upstream_header(
+            &http::header::SEC_WEBSOCKET_PROTOCOL
+        ));
+    }
+
+    #[tokio::test]
+    async fn proxies_absolute_form_websocket_upgrade_and_records_frames() {
+        let upstream = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let upstream_addr = upstream.local_addr().unwrap();
+        let upstream_task = tokio::spawn(async move {
+            let (stream, _) = upstream.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+            while let Some(msg) = ws.next().await {
+                let msg = msg.unwrap();
+                if msg.is_close() {
+                    let _ = ws.close(None).await;
+                    break;
+                }
+                ws.send(msg).await.unwrap();
+            }
+        });
+
+        let test = crate::runtime::test_helpers::test_runtime();
+        let store = test.runtime.store.clone();
+        let (addr_tx, addr_rx) = tokio::sync::oneshot::channel();
+        let proxy_task = tokio::spawn(async move {
+            test.runtime
+                .run_with_ready(move |addr| {
+                    let _ = addr_tx.send(addr);
+                })
+                .await
+        });
+        let proxy_addr = addr_rx.await.unwrap();
+
+        let mut client = TcpStream::connect(proxy_addr).await.unwrap();
+        let ws_key = "dGhlIHNhbXBsZSBub25jZQ==";
+        let request = format!(
+            "GET ws://{upstream_addr}/echo?x=1 HTTP/1.1\r\n\
+             Host: {upstream_addr}\r\n\
+             Upgrade: websocket\r\n\
+             Connection: Upgrade\r\n\
+             Sec-WebSocket-Key: {ws_key}\r\n\
+             Sec-WebSocket-Version: 13\r\n\
+             Sec-WebSocket-Extensions: permessage-deflate\r\n\
+             \r\n"
+        );
+        client.write_all(request.as_bytes()).await.unwrap();
+
+        let mut response = Vec::new();
+        let mut buf = [0u8; 1];
+        while !response.ends_with(b"\r\n\r\n") {
+            client.read_exact(&mut buf).await.unwrap();
+            response.push(buf[0]);
+        }
+        let response = String::from_utf8(response).unwrap();
+        assert!(response.starts_with("HTTP/1.1 101"), "{response}");
+        assert!(
+            response
+                .to_ascii_lowercase()
+                .contains("upgrade: websocket\r\n"),
+            "{response}"
+        );
+        assert!(
+            response.contains("Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo="),
+            "{response}"
+        );
+
+        let mut ws =
+            tokio_tungstenite::WebSocketStream::from_raw_socket(client, Role::Client, None).await;
+        ws.send(WsMsg::Text("hello proxy".into())).await.unwrap();
+        let echoed = ws.next().await.unwrap().unwrap();
+        assert_eq!(echoed.into_text().unwrap(), "hello proxy");
+        let _ = ws.close(None).await;
+
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let sessions = store.all();
+                if sessions.iter().any(|session| {
+                    session.path == "/echo?x=1"
+                        && session.status_code == Some(101)
+                        && session
+                            .ws_messages
+                            .as_ref()
+                            .map(|messages| messages.len() >= 2)
+                            .unwrap_or(false)
+                }) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+
+        proxy_task.abort();
+        upstream_task.abort();
     }
 }

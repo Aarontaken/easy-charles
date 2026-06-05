@@ -223,6 +223,12 @@
     .detail-header h2 { margin: 0; font-size: 14px; font-weight: 600; }
     .detail-header .path { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--muted); margin-top: 3px; word-break: break-all; }
     .detail-header .meta { display: flex; gap: 8px; align-items: center; margin-top: 6px; font-size: 11px; color: var(--muted); }
+    .detail-header .session-id {
+      max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: var(--text); background: var(--surface-2); border: 1px solid var(--border-soft);
+      border-radius: 4px; padding: 1px 5px;
+    }
     .badge { padding: 2px 6px; border-radius: 6px; font-size: 11px; font-weight: 600; }
     .badge.ok { background: rgba(22,163,74,0.12); color: var(--ok); }
     .badge.info { background: rgba(37,99,235,0.12); color: var(--info); }
@@ -592,6 +598,7 @@
     .ws-search-bar { display: flex; gap: 8px; padding: 10px 14px; background: var(--surface-2); border-bottom: 1px solid var(--border); }
     .ws-search-bar input { flex: 1; }
     .ws-search-bar select { width: 160px; }
+    .ws-info { padding: 12px 14px; overflow: auto; }
     .ws-messages { flex: 1; overflow-y: auto; padding: 10px 14px; display: flex; flex-direction: column; gap: 4px; }
     .ws-msg { border: 1px solid var(--border-soft); border-radius: 6px; padding: 8px 10px; background: var(--surface); }
     .ws-msg.ws-dir-up { border-left: 3px solid var(--accent); }
@@ -913,6 +920,7 @@
       paused: false,
       heroOpen: null,
       activeTab: "overview",
+      wsActiveTab: "messages",
       offChips: new Set(),
       lastSessionsAt: null,
       starred: new Set(),  // populated by task 19; placeholder so col-star always renders
@@ -2264,35 +2272,48 @@
     }
 
     function renderWsDetail(session) {
+      if (!['messages', 'headers', 'overview'].includes(state.wsActiveTab)) state.wsActiveTab = 'messages';
       const ip = ipFromAddr(session.client_addr);
       const { primary } = deviceLabel(ip);
+      const sb = statusBucket(session);
+      const statusBadge = session.error
+        ? `<span class="badge err">${escapeHtml(String(session.status_code ?? 'ERR'))}</span>`
+        : (session.status_code != null
+            ? `<span class="badge ${sb === "2" ? "ok" : sb === "3" ? "info" : sb === "4" ? "warn" : sb === "5" ? "err" : "muted"}">${session.status_code}</span>`
+            : `<span class="badge muted">pending</span>`);
+      const shortId = session.id.length > 12 ? session.id.slice(0, 8) + '…' + session.id.slice(-4) : session.id;
       els.detailPane.innerHTML = ''
         + '<div class="detail-header">'
         + '  <button class="ec-btn ec-detail-collapse" data-detail-act="close">收起 <svg class="ic"><use href="#ic-chevron-right"/></svg></button>'
         + '  <h2>' + escapeHtml(session.method) + ' ' + escapeHtml(session.host) + ':' + session.port + '</h2>'
         + '  <div class="path">' + escapeHtml(session.path) + '</div>'
-        + '  <div class="meta"><span class="badge ok">101</span><span class="badge ws">WS</span>'
+        + '  <div class="meta">' + statusBadge + '<span class="badge ws">WS</span>'
+        + '    <span>ID</span><code class="session-id" title="' + escapeHtml(session.id) + '">' + escapeHtml(shortId) + '</code>'
         + '    <span>' + escapeHtml(primary || ip || '-') + '</span></div>'
         + '  <div class="ec-detail-actions">'
-        + '    <button class="ec-btn" data-detail-act="close"><svg class="ic"><use href="#ic-x"/></svg> 关闭</button>'
+        + '    <button class="ec-btn primary" data-detail-act="copy-session-id"><svg class="ic"><use href="#ic-clipboard"/></svg> 复制 SessionId</button>'
         + '    <span class="ec-spacer"></span>'
         + '    <span class="ec-meta-time">' + escapeHtml(fmtTime(session.started_at)) + '</span>'
         + '  </div></div>'
+        + '<div class="tabs" id="ws-tabs">'
+        + '  <button data-ws-tab="messages" aria-selected="' + (state.wsActiveTab === 'messages') + '" type="button">消息</button>'
+        + '  <button data-ws-tab="headers" aria-selected="' + (state.wsActiveTab === 'headers') + '" type="button">Headers</button>'
+        + '  <button data-ws-tab="overview" aria-selected="' + (state.wsActiveTab === 'overview') + '" type="button">概览</button>'
+        + '</div>'
         + '<div class="ws-timeline" id="ws-timeline">'
-        + '  <div class="ws-search-bar">'
-        + '    <input type="text" id="ws-search" placeholder="搜索消息内容..." class="ec-input">'
-        + '    <select id="ws-dir-filter">'
-        + '      <option value="">全部方向</option>'
-        + '      <option value="client_to_server">客户端 → 服务器</option>'
-        + '      <option value="server_to_client">服务器 → 客户端</option>'
-        + '    </select></div>'
-        + '  <div class="ws-messages" id="ws-messages"></div></div>';
-      var searchInput = els.detailPane.querySelector('#ws-search');
-      var dirFilter = els.detailPane.querySelector('#ws-dir-filter');
-      var onFilter = function() { renderWsMessages(session); };
-      searchInput.addEventListener('input', onFilter);
-      dirFilter.addEventListener('change', onFilter);
-      renderWsMessages(session);
+        + '</div>';
+      els.detailPane.querySelector('.detail-header').addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-detail-act]');
+        if (!btn) return;
+        handleDetailAction(btn.dataset.detailAct, session, btn);
+      });
+      els.detailPane.querySelector('#ws-tabs').addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-ws-tab]');
+        if (!btn) return;
+        state.wsActiveTab = btn.dataset.wsTab;
+        renderWsDetail(session);
+      });
+      renderWsPanel(session);
     }
 
     function renderWsTimelineFor(sid) {
@@ -2300,6 +2321,44 @@
         .then(function(r) { return r.json(); })
         .then(function(s) { renderWsMessages(s); })
         .catch(function() {});
+    }
+
+    function renderWsPanel(session) {
+      var timeline = els.detailPane.querySelector('#ws-timeline');
+      if (!timeline) return;
+      if (state.wsActiveTab === 'headers') {
+        timeline.innerHTML = '<div class="ws-info">'
+          + renderHeadersBlock('请求 Headers', session.request_headers)
+          + renderHeadersBlock('响应 Headers', session.response_headers)
+          + '</div>';
+        return;
+      }
+      if (state.wsActiveTab === 'overview') {
+        timeline.innerHTML = '<div class="ws-info"><div class="kv">'
+          + '<div>Session ID</div><div><code>' + escapeHtml(session.id) + '</code></div>'
+          + '<div>Started At</div><div>' + escapeHtml(session.started_at) + '</div>'
+          + '<div>Client</div><div>' + escapeHtml(session.client_addr) + '</div>'
+          + '<div>Duration</div><div>' + escapeHtml(fmtDur(session.duration_ms)) + '</div>'
+          + '<div>Messages</div><div>' + escapeHtml(String((session.ws_messages || []).length)) + '</div>'
+          + '<div>Error</div><div>' + escapeHtml(session.error || '-') + '</div>'
+          + '</div></div>';
+        return;
+      }
+      timeline.innerHTML = ''
+        + '  <div class="ws-search-bar">'
+        + '    <input type="text" id="ws-search" placeholder="搜索消息内容..." class="ec-input">'
+        + '    <select id="ws-dir-filter">'
+        + '      <option value="">全部方向</option>'
+        + '      <option value="client_to_server">客户端 → 服务器</option>'
+        + '      <option value="server_to_client">服务器 → 客户端</option>'
+        + '    </select></div>'
+        + '  <div class="ws-messages" id="ws-messages"></div>';
+      var searchInput = els.detailPane.querySelector('#ws-search');
+      var dirFilter = els.detailPane.querySelector('#ws-dir-filter');
+      var onFilter = function() { renderWsMessages(session); };
+      searchInput.addEventListener('input', onFilter);
+      dirFilter.addEventListener('change', onFilter);
+      renderWsMessages(session);
     }
 
     function renderWsMessages(session) {
@@ -2316,8 +2375,9 @@
       var dir = ((els.detailPane.querySelector('#ws-dir-filter') || {}).value || '');
       messages = messages.filter(function(m) {
         if (dir && m.direction !== dir) return false;
-        if (q && m.payload_preview && m.payload_preview.text) {
-          if (m.payload_preview.text.toLowerCase().indexOf(q) === -1) return false;
+        var payload = wsPayloadPreview(m);
+        if (q && payload.text) {
+          if (payload.text.toLowerCase().indexOf(q) === -1) return false;
         }
         return true;
       });
@@ -2327,13 +2387,18 @@
         var dirClass = m.direction === 'client_to_server' ? 'ws-dir-up' : 'ws-dir-down';
         var size = fmtBytes(m.payload_size);
         var time = ''; try { time = new Date(m.timestamp).toLocaleTimeString(); } catch(e) {}
-        var preview = ((m.payload_preview || {}).text || '').substring(0, 1000);
+        var payload = wsPayloadPreview(m);
+        var preview = (payload.text || '').substring(0, 1000);
         var isJson = m.opcode === 'text' && preview.trim().charAt(0) === '{';
         var displayText;
         if (isJson) {
           try { displayText = '<pre class="ws-json">' + escapeHtml(JSON.stringify(JSON.parse(preview), null, 2)) + '</pre>'; }
           catch (_e) { displayText = '<pre>' + escapeHtml(preview) + '</pre>'; }
-        } else { displayText = '<pre>' + escapeHtml(preview) + '</pre>'; }
+        } else if (preview) {
+          displayText = '<pre>' + escapeHtml(preview) + '</pre>';
+        } else {
+          displayText = '<pre class="muted">(' + escapeHtml(payload.summary || 'empty') + ')</pre>';
+        }
         return '<div class="ws-msg ' + dirClass + '" data-id="' + m.id + '">'
           + '<div class="ws-msg-meta">'
           + '<span class="ws-dir ' + dirClass + '">' + dirLabel + '</span>'
@@ -2343,6 +2408,19 @@
           + '<div class="ws-msg-body">' + displayText + '</div></div>';
       }).join('');
       container.scrollTop = container.scrollHeight;
+    }
+
+    function wsPayloadPreview(message) {
+      // Current backend flattens BodyPreview into WsMessage; keep the nested
+      // shape for backward compatibility with older captures.
+      if (message.payload_preview) return message.payload_preview;
+      return {
+        size: message.size,
+        truncated: message.truncated,
+        is_binary: message.is_binary,
+        summary: message.summary,
+        text: message.text || ''
+      };
     }
 
     function shouldShowPreviewTab(session) {
@@ -2361,6 +2439,9 @@
         case 'copy-curl':
           copyText(sessionToCurl(session));
           flashCopied(btn, '已复制 cURL'); break;
+        case 'copy-session-id':
+          copyText(session.id);
+          flashCopied(btn, '已复制 Session ID'); break;
         case 'mute':
           addMuteAndToast({ kind: 'host', pattern: session.host }, `屏蔽 ${session.host}`); break;
         case 'star':
