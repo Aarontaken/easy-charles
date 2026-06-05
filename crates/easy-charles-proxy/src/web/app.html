@@ -81,7 +81,7 @@
       background: var(--bg);
       font-size: 13px;
     }
-    .app { display: grid; grid-template-rows: 44px 36px 30px 1fr; height: 100vh; }
+    .app { display: grid; grid-template-rows: 44px 36px 34px 1fr; height: 100vh; }
     .topbar {
       display: flex; align-items: center; gap: 10px;
       padding: 0 14px;
@@ -508,7 +508,7 @@
     .ec-font-sample { padding: 16px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); }
     /* ====== end task 14 ====== */
 
-    /* ====== type chips (task 16) ====== */
+    /* ====== quick filters ====== */
 
     /* --- throttle --- */
     .throttle-panel {
@@ -527,21 +527,33 @@
       height: 26px;
     }
     .toolbar-row2 {
-      display: flex; align-items: center; gap: 6px;
-      padding: 0 14px;
+      display: flex; align-items: center; gap: 8px;
+      padding: 4px 14px;
       background: var(--surface); border-bottom: 1px solid var(--border);
       overflow-x: auto;
     }
-    .type-chip {
-      flex: none; height: 22px; padding: 0 10px;
+    .quick-group {
+      display: inline-flex; align-items: center; gap: 4px;
+      padding: 2px;
       background: var(--surface-2); color: var(--muted);
-      border: 1px solid var(--border); border-radius: 11px;
-      font-size: 11px; cursor: pointer;
-      transition: all var(--ec-dur-fast) var(--ec-ease);
+      border: 1px solid var(--border); border-radius: 8px;
+      flex: none;
     }
-    .type-chip:hover { color: var(--text); }
-    .type-chip[data-on="true"] { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
-    /* ====== end task 16 ====== */
+    .quick-group + .quick-group { margin-left: 2px; }
+    .quick-chip {
+      flex: none; height: 24px; padding: 0 9px;
+      display: inline-flex; align-items: center; gap: 5px;
+      background: transparent; color: var(--muted);
+      border: 1px solid transparent; border-radius: 6px;
+      font-size: 11px; cursor: pointer; white-space: nowrap;
+      transition: color var(--ec-dur-fast) var(--ec-ease), background var(--ec-dur-fast) var(--ec-ease), border-color var(--ec-dur-fast) var(--ec-ease);
+    }
+    .quick-chip:hover { color: var(--text); background: var(--surface); }
+    .quick-chip[data-on="true"] { background: var(--surface); color: var(--accent); border-color: var(--accent); box-shadow: 0 1px 2px rgba(15,23,42,0.06); }
+    .quick-chip[data-tone="danger"][data-on="true"] { color: var(--err); border-color: var(--err); background: rgba(220,38,38,0.08); }
+    .quick-chip[data-tone="warn"][data-on="true"] { color: var(--warn); border-color: var(--warn); background: rgba(234,88,12,0.08); }
+    .quick-chip .ic { width: 12px; height: 12px; }
+    /* ====== end quick filters ====== */
 
     /* ====== drawer (task 17) ====== */
     .ec-drawer {
@@ -652,16 +664,19 @@
       <button class="ec-btn" id="mute-rules-btn" type="button"><svg class="ic"><use href="#ic-ban"/></svg> 屏蔽规则 <span id="mute-count" class="muted"></span></button>
       <button class="ec-btn" id="follow-btn" type="button" data-on="true"><svg class="ic"><use href="#ic-arrow-down"/></svg> 跟随最新</button>
     </div>
-    <div class="toolbar-row2" id="type-chips">
-      <button class="type-chip" data-type="" data-on="true">全部</button>
-      <button class="type-chip" data-type="api">API</button>
-      <button class="type-chip" data-type="html">HTML</button>
-      <button class="type-chip" data-type="js">JS</button>
-      <button class="type-chip" data-type="css">CSS</button>
-      <button class="type-chip" data-type="img">图片</button>
-      <button class="type-chip" data-type="font">字体</button>
-      <button class="type-chip" data-type="media">媒体</button>
-      <button class="type-chip" data-type="other">其他</button>
+    <div class="toolbar-row2" id="quick-filters" role="toolbar" aria-label="快速筛选">
+      <div class="quick-group" role="group" aria-label="范围">
+        <button class="quick-chip" data-filter="" data-on="true" type="button">全部</button>
+        <button class="quick-chip" data-filter="api" type="button">接口</button>
+        <button class="quick-chip" data-filter="static" type="button">静态资源</button>
+        <button class="quick-chip" data-filter="other" type="button">其他</button>
+      </div>
+      <div class="quick-group" role="group" aria-label="诊断">
+        <button class="quick-chip" data-filter="error" data-tone="danger" type="button"><svg class="ic"><use href="#ic-filter"/></svg>异常</button>
+        <button class="quick-chip" data-filter="slow" data-tone="warn" type="button">慢请求</button>
+        <button class="quick-chip" data-filter="large" type="button">大响应</button>
+        <button class="quick-chip" data-filter="write" type="button">写操作</button>
+      </div>
     </div>
 
     <div class="main" id="main">
@@ -840,6 +855,18 @@
       }
     }
 
+    const QUICK_FILTERS = new Set(['', 'api', 'static', 'error', 'slow', 'large', 'write', 'other']);
+
+    function normalizeQuickFilter(value, legacyTypeFilter) {
+      if (typeof value === 'string' && QUICK_FILTERS.has(value)) return value;
+      if (!(legacyTypeFilter instanceof Set) || legacyTypeFilter.size === 0) return '';
+      const legacy = [...legacyTypeFilter];
+      if (legacy.length === 1 && legacy[0] === 'api') return 'api';
+      if (legacy.length === 1 && legacy[0] === 'other') return 'other';
+      if (legacy.every(t => ['html', 'js', 'css', 'img', 'font', 'media'].includes(t))) return 'static';
+      return '';
+    }
+
     // ---------- initial state ----------
     _state = {
       sessions: [],
@@ -851,7 +878,7 @@
 
       search: '',
       segment: 'all',
-      typeFilter: hydrateSlice('typeFilter', new Set(), true),
+      quickFilter: normalizeQuickFilter(hydrateSlice('quickFilter', '', false), hydrateSlice('typeFilter', new Set(), true)),
       advFilter: hydrateSlice('advFilter', {}),
       activePreset: null,
       activeDetailTab: 'overview',
@@ -880,13 +907,7 @@
       if (next.has(a.id)) next.delete(a.id); else next.add(a.id);
       return { ...s, starred: next };
     }, { persist: ['starred'] });
-    defineReducer('view/toggleType', (s, a) => {
-      const next = new Set(s.typeFilter);
-      if (a.value === '') next.clear();
-      else if (next.has(a.value)) next.delete(a.value);
-      else next.add(a.value);
-      return { ...s, typeFilter: next };
-    }, { persist: ['typeFilter'] });
+    defineReducer('view/setQuickFilter', (s, a) => ({ ...s, quickFilter: a.value || '' }), { persist: ['quickFilter'] });
     defineReducer('view/setAdvFilter', (s, a) => ({ ...s, advFilter: a.value }), { persist: ['advFilter'] });
     defineReducer('mute/add', (s, a) => {
       const dup = s.muteRules.some(r => r.kind === a.kind && r.pattern === a.pattern);
@@ -1000,6 +1021,45 @@
       if (/\.css(\?|$)/.test(p)) return { code: 'CSS', cls: 'css' };
       if (/\.(woff2?|ttf|otf|eot)(\?|$)/.test(p)) return { code: 'FNT', cls: 'fnt' };
       return { code: 'OTH', cls: 'oth' };
+    }
+
+    const QUICK_SLOW_MS = 1000;
+    const QUICK_LARGE_BYTES = 1024 * 1024;
+    const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
+    function isApiLikeSession(session) {
+      const t = classifyType(session);
+      if (t.cls === 'api' || t.cls === 'ws') return true;
+      const path = (session.path ?? '').toLowerCase();
+      return /(^|\/)(api|graphql|rpc|rest)(\/|$|\?)/.test(path);
+    }
+
+    function isStaticLikeSession(session) {
+      const t = classifyType(session);
+      return ['htm', 'js', 'css', 'img', 'fnt', 'vid', 'aud'].includes(t.cls);
+    }
+
+    function matchesQuickFilter(session, filter) {
+      switch (filter) {
+        case '':
+          return true;
+        case 'api':
+          return isApiLikeSession(session);
+        case 'static':
+          return isStaticLikeSession(session);
+        case 'error':
+          return !!session.error || (typeof session.status_code === 'number' && session.status_code >= 400);
+        case 'slow':
+          return (session.duration_ms ?? 0) >= QUICK_SLOW_MS;
+        case 'large':
+          return (session.response_body_size ?? 0) >= QUICK_LARGE_BYTES;
+        case 'write':
+          return WRITE_METHODS.has((session.method ?? '').toUpperCase());
+        case 'other':
+          return !isApiLikeSession(session) && !isStaticLikeSession(session);
+        default:
+          return true;
+      }
     }
 
     function fmtBytes(bytes) {
@@ -1475,23 +1535,22 @@
       fetchSessions();
     }
 
-    function setOnlyType(type) {
-      dispatch({ type: 'view/toggleType', value: '' });
-      if (type) dispatch({ type: 'view/toggleType', value: type });
-      paintTypeChips();
+    function setQuickFilter(value) {
+      dispatch({ type: 'view/setQuickFilter', value });
+      paintQuickFilters();
       applyFilterAndRender();
       fetchSessions();
     }
 
-    function typeFilterForSession(sessionOrRow) {
+    function quickFilterForSession(sessionOrRow) {
+      if (sessionOrRow?.dataset?.quickFilter) return sessionOrRow.dataset.quickFilter;
       const mime = sessionOrRow?.response_content_type ?? sessionOrRow?.dataset?.mime ?? '';
       const path = sessionOrRow?.path ?? sessionOrRow?.dataset?.path ?? '';
       const scheme = sessionOrRow?.scheme ?? '';
       const t = classifyType({ response_content_type: mime, path, scheme });
-      if (t.cls === 'vid' || t.cls === 'aud') return 'media';
-      if (t.cls === 'fnt') return 'font';
-      if (t.cls === 'oth') return 'other';
-      return t.cls;
+      if (t.cls === 'api' || t.cls === 'ws') return 'api';
+      if (['htm', 'js', 'css', 'img', 'fnt', 'vid', 'aud'].includes(t.cls)) return 'static';
+      return 'other';
     }
 
     function showOnlyDevice(ip) {
@@ -1848,8 +1907,9 @@
       const rules = getState().muteRules ?? [];
       const hideMuted = getState().hideMuted ?? true;
       const muted = !hideMuted && isMuted(s, rules);
+      const rowQuickFilter = quickFilterForSession(s);
       return `
-          <div class="table-row${muted ? ' is-muted' : ''}" data-id="${escapeHtml(s.id)}" data-host="${escapeHtml(s.host)}" data-path="${escapeHtml(s.path)}" data-method="${escapeHtml(s.method)}" data-mime="${escapeHtml(s.response_content_type ?? '')}" data-status="${escapeHtml(String(status))}" data-device="${escapeHtml(ip)}" aria-selected="${s.id === state.selectedId}">
+          <div class="table-row${muted ? ' is-muted' : ''}" data-id="${escapeHtml(s.id)}" data-host="${escapeHtml(s.host)}" data-path="${escapeHtml(s.path)}" data-method="${escapeHtml(s.method)}" data-mime="${escapeHtml(s.response_content_type ?? '')}" data-quick-filter="${escapeHtml(rowQuickFilter)}" data-status="${escapeHtml(String(status))}" data-device="${escapeHtml(ip)}" aria-selected="${s.id === state.selectedId}">
             <div class="col-star">${isStarred ? '<svg class="ic"><use href="#ic-star-fill"/></svg>' : ''}</div>
             <div class="col-time">${escapeHtml(fmtTime(s.started_at))}</div>
             <div class="col-method" data-m="${mb}">${escapeHtml(s.method)}<div class="cell-hover for-method"><button data-act="filter-method">只看 ${escapeHtml(s.method)}</button></div></div>
@@ -1881,7 +1941,7 @@
       const seg = state.segment;
       const rules = getState().muteRules ?? [];
       const hideMuted = getState().hideMuted ?? true;
-      const types = getState().typeFilter ?? new Set();
+      const quickFilter = getState().quickFilter ?? '';
       const adv = getState().advFilter ?? {};
 
       const filtered = state.sessions.filter(s => {
@@ -1896,16 +1956,7 @@
           const isErr = !!s.error || (typeof s.status_code === "number" && s.status_code >= 400);
           if (!isErr) return false;
         }
-        if (types.has('other')) {
-          const ct = s.response_content_type ?? '';
-          const isKnown = ct.startsWith('image/') || ct.startsWith('video/') || ct.startsWith('audio/')
-                        || ct.startsWith('font/') || ct.startsWith('application/font')
-                        || ct === 'application/json' || ct.endsWith('+json')
-                        || ct === 'application/x-www-form-urlencoded'
-                        || ct === 'text/html' || ct === 'text/css'
-                        || ct === 'application/javascript' || ct === 'text/javascript';
-          if (types.size === 1 && isKnown) return false;
-        }
+        if (!matchesQuickFilter(s, quickFilter)) return false;
         if (adv.statusClasses?.length > 1) {
           const cls = s.status_code != null ? String(Math.floor(s.status_code / 100)) : null;
           if (!adv.statusClasses.includes(cls)) return false;
@@ -1962,7 +2013,7 @@
         case 'filter-path':   setSearchFilter(`path:${path}`); break;
         case 'filter-method': setSearchFilter(`method:${method}`); break;
         case 'filter-status': setSearchFilter(`status:${status}`); break;
-        case 'filter-type':   setOnlyType(typeFilterForSession(row)); break;
+        case 'filter-type':   setQuickFilter(quickFilterForSession(row)); break;
         case 'filter-device': showOnlyDevice(device); break;
         case 'mute-host': addMuteAndToast({ kind: 'host', pattern: row.dataset.host }, `屏蔽 host ${row.dataset.host}`); break;
         case 'mute-path': addMuteAndToast({ kind: 'path', pattern: row.dataset.path }, `屏蔽 path ${row.dataset.path}`); break;
@@ -2106,7 +2157,7 @@
         case 'ctx-filter-path':   setSearchFilter(`path:${ctx.path}`); break;
         case 'ctx-filter-method': setSearchFilter(`method:${ctx.method}`); break;
         case 'ctx-filter-status': setSearchFilter(`status:${ctx.status}`); break;
-        case 'ctx-filter-type':   setOnlyType(typeFilterForSession(session)); break;
+        case 'ctx-filter-type':   setQuickFilter(quickFilterForSession(session)); break;
         case 'ctx-filter-device': showOnlyDevice(ctx.device); break;
         case 'ctx-hide-device':   hideDevice(ctx.device); break;
         case 'ctx-mute-host': addMuteAndToast({ kind: 'host', pattern: ctx.host }, `屏蔽 host ${ctx.host}`); break;
@@ -2699,24 +2750,13 @@
 
     // ---------- polling ----------
     function buildSessionsQuery() {
-      const types = [...(getState().typeFilter ?? new Set())];
-      const TYPE_TO_MIMES = {
-        api:   ['application/json', 'application/x-www-form-urlencoded'],
-        html:  ['text/html'],
-        js:    ['application/javascript', 'text/javascript'],
-        css:   ['text/css'],
-        img:   ['image/'],
-        font:  ['font/', 'application/font-'],
-        media: ['video/', 'audio/'],
-        other: [],
-      };
-      const typeMimeParts = [];
-      let needsClientSideOtherFilter = false;
-      for (const t of types) {
-        if (t === 'other') needsClientSideOtherFilter = true;
-        else for (const m of (TYPE_TO_MIMES[t] || [])) typeMimeParts.push(`mime=${encodeURIComponent(m)}`);
+      const parts = [];
+      const quickFilter = getState().quickFilter ?? '';
+      if (quickFilter === 'slow') {
+        parts.push(`min_duration_ms=${QUICK_SLOW_MS}`);
+      } else if (quickFilter === 'large') {
+        parts.push(`min_size=${QUICK_LARGE_BYTES}`);
       }
-      const parts = [...typeMimeParts];
 
       const ips = state.devices.filter(d => !state.offChips.has(d.ip)).map(d => d.ip);
       if (ips.length && ips.length !== state.devices.length) {
@@ -2753,26 +2793,8 @@
      * forwards `parsed.<field>[0]` to the server, so we mirror that exactly.
      */
     function matchesServerFilter(s) {
-      const types = [...(getState().typeFilter ?? new Set())];
-      const ct = s.response_content_type ?? '';
-      const TYPE_TO_MIMES = {
-        api:   ['application/json', 'application/x-www-form-urlencoded'],
-        html:  ['text/html'],
-        js:    ['application/javascript', 'text/javascript'],
-        css:   ['text/css'],
-        img:   ['image/'],
-        font:  ['font/', 'application/font-'],
-        media: ['video/', 'audio/'],
-        other: [],
-      };
-
-      const explicitTypes = types.filter(t => t !== 'other' && (TYPE_TO_MIMES[t] || []).length);
-      if (explicitTypes.length > 0) {
-        const accept = explicitTypes.some(t =>
-          (TYPE_TO_MIMES[t] || []).some(prefix => ct.startsWith(prefix))
-        );
-        if (!accept) return false;
-      }
+      const quickFilter = getState().quickFilter ?? '';
+      if (!matchesQuickFilter(s, quickFilter)) return false;
 
       const ips = state.devices.filter(d => !state.offChips.has(d.ip)).map(d => d.ip);
       if (ips.length && ips.length !== state.devices.length) {
@@ -3035,25 +3057,22 @@
       setInterval(() => { if (shouldShowHero()) fetchStatus(); }, 5000);
     }
 
-    // ===== type chips wiring (task 16) ===========================
-    const chipsRoot = document.getElementById('type-chips');
-    chipsRoot.addEventListener('click', (e) => {
-      const chip = e.target.closest('.type-chip');
+    // ===== quick filters =========================================
+    const quickFiltersRoot = document.getElementById('quick-filters');
+    quickFiltersRoot.addEventListener('click', (e) => {
+      const chip = e.target.closest('.quick-chip');
       if (!chip) return;
-      dispatch({ type: 'view/toggleType', value: chip.dataset.type });
-      paintTypeChips();
-      fetchSessions();
+      setQuickFilter(chip.dataset.filter || '');
     });
 
-    function paintTypeChips() {
-      const set = getState().typeFilter;
-      for (const chip of chipsRoot.querySelectorAll('.type-chip')) {
-        const isAll = chip.dataset.type === '';
-        const on = isAll ? set.size === 0 : set.has(chip.dataset.type);
-        chip.dataset.on = String(on);
+    function paintQuickFilters() {
+      const active = getState().quickFilter ?? '';
+      for (const chip of quickFiltersRoot.querySelectorAll('.quick-chip')) {
+        chip.dataset.on = String((chip.dataset.filter || '') === active);
+        chip.setAttribute('aria-pressed', chip.dataset.on);
       }
     }
-    // ===== end type chips =========================================
+    // ===== end quick filters =====================================
 
     // ===== adv filter drawer (task 17) ===========================
     const advDrawer = document.getElementById('adv-filter-drawer');
@@ -3319,7 +3338,7 @@
     loadOffChips();
     initSplitter();
     applyDetailVisibility();
-    paintTypeChips();
+    paintQuickFilters();
     updateMuteCount();
     // /status changes rarely; fetch once at boot, refresh only when
     // hero is visible (every 30s instead of 5s — SSE doesn't carry it
