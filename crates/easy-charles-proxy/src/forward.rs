@@ -16,7 +16,7 @@ use http::{Request, Response, StatusCode};
 use http_body::{Body, Frame, SizeHint};
 use http_body_util::BodyExt;
 use hyper::body::Incoming;
-use tokio::sync::oneshot;
+use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
 use crate::runtime::ProxyRuntime;
@@ -83,11 +83,11 @@ fn prepare_buffered_response(
     }
 }
 
-struct StreamingCaptureBody<S>
+struct StreamingCaptureBody<S, B = Incoming>
 where
     S: SessionStore + 'static,
 {
-    inner: Incoming,
+    inner: B,
     runtime: Arc<ProxyRuntime<S>>,
     request_id: String,
     started_at_str: String,
@@ -109,6 +109,30 @@ where
     total_wire_size: usize,
     capture_truncated: bool,
     finished: bool,
+}
+
+struct ResponseChannelBody {
+    rx: mpsc::Receiver<io::Result<Frame<bytes::Bytes>>>,
+}
+
+impl Body for ResponseChannelBody {
+    type Data = bytes::Bytes;
+    type Error = io::Error;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Self::Data>, Self::Error>>> {
+        Pin::new(&mut self.rx).poll_recv(cx)
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.rx.is_closed() && self.rx.is_empty()
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        SizeHint::default()
+    }
 }
 
 #[derive(Clone)]
@@ -241,13 +265,13 @@ where
     }
 }
 
-impl<S> StreamingCaptureBody<S>
+impl<S, B> StreamingCaptureBody<S, B>
 where
     S: SessionStore + 'static,
 {
     #[allow(clippy::too_many_arguments)]
     fn new(
-        inner: Incoming,
+        inner: B,
         runtime: Arc<ProxyRuntime<S>>,
         request_id: String,
         started_at_str: String,
@@ -344,7 +368,7 @@ where
     }
 }
 
-impl<S> Drop for StreamingCaptureBody<S>
+impl<S, B> Drop for StreamingCaptureBody<S, B>
 where
     S: SessionStore + 'static,
 {
@@ -357,9 +381,11 @@ where
     }
 }
 
-impl<S> Body for StreamingCaptureBody<S>
+impl<S, B> Body for StreamingCaptureBody<S, B>
 where
     S: SessionStore + 'static,
+    B: Body<Data = bytes::Bytes> + Unpin,
+    B::Error: std::error::Error + 'static,
 {
     type Data = bytes::Bytes;
     type Error = io::Error;
@@ -398,6 +424,31 @@ where
     fn size_hint(&self) -> SizeHint {
         self.inner.size_hint()
     }
+}
+
+async fn forward_response_body<S, B>(
+    mut body: StreamingCaptureBody<S, B>,
+    tx: mpsc::Sender<io::Result<Frame<bytes::Bytes>>>,
+) where
+    S: SessionStore + 'static,
+    B: Body<Data = bytes::Bytes> + Unpin,
+    B::Error: std::error::Error + 'static,
+{
+    while let Some(frame) = body.frame().await {
+        match frame {
+            Ok(frame) => {
+                if tx.send(Ok(frame)).await.is_err() {
+                    break;
+                }
+            }
+            Err(error) => {
+                let _ = tx.send(Err(error)).await;
+                break;
+            }
+        }
+    }
+
+    while body.frame().await.is_some() {}
 }
 
 fn response_preview_from_capture(
@@ -626,12 +677,14 @@ where
                 runtime.config.max_body_bytes,
                 runtime.config.max_wire_body_bytes,
             );
+            let (body_tx, body_rx) = mpsc::channel(8);
+            tokio::spawn(forward_response_body(response_body, body_tx));
             let mut builder = Response::builder().status(status);
             for header in &response_headers_raw {
                 builder = builder.header(&header.name, &header.value);
             }
             builder
-                .body(response_body.boxed())
+                .body(ResponseChannelBody { rx: body_rx }.boxed())
                 .unwrap_or_else(|_| gateway_error_response())
         }
         Err(error) => {
@@ -788,11 +841,24 @@ where
 }
 #[cfg(test)]
 mod tests {
-    use super::{describe_error_chain, prepare_buffered_response, response_preview_from_capture};
+    use super::{
+        describe_error_chain, forward_response_body, prepare_buffered_response,
+        response_preview_from_capture, StreamingCaptureBody,
+    };
+    use easy_charles_core::config::ProxyConfig;
     use easy_charles_core::model::Header;
+    use easy_charles_core::storage::{MemorySessionStore, SessionStore};
     use flate2::write::GzEncoder;
     use flate2::Compression;
+    use http_body_util::{BodyExt, Full};
     use std::io::{self, Write};
+    use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+    use std::sync::Arc;
+    use std::sync::Once;
+    use std::time::Instant;
+    use tokio::sync::mpsc;
+
+    static RUSTLS_PROVIDER: Once = Once::new();
 
     fn gzip_bytes(plain: &str) -> bytes::Bytes {
         let mut enc = GzEncoder::new(Vec::new(), Compression::default());
@@ -812,6 +878,12 @@ mod tests {
             .iter()
             .find(|h| h.name.eq_ignore_ascii_case(name))
             .map(|h| h.value.as_str())
+    }
+
+    fn ensure_rustls_provider() {
+        RUSTLS_PROVIDER.call_once(|| {
+            let _ = rustls::crypto::ring::default_provider().install_default();
+        });
     }
 
     /// Regression for 0dce79d: must not strip TE / rewrite CL while forwarding.
@@ -867,6 +939,44 @@ mod tests {
         assert_eq!(preview.size, 8);
         assert!(preview.truncated);
         assert_eq!(preview.text, "abcd");
+    }
+
+    #[tokio::test]
+    async fn response_body_drain_finishes_session_after_receiver_drops() {
+        ensure_rustls_provider();
+        let store = Arc::new(MemorySessionStore::new(8));
+        let runtime =
+            Arc::new(crate::ProxyRuntime::new(ProxyConfig::default(), store.clone()).unwrap());
+        let request_id = "drop-receiver".to_string();
+        let response_body = StreamingCaptureBody::new(
+            Full::new(bytes::Bytes::from_static(b"ok")).boxed(),
+            runtime,
+            request_id.clone(),
+            "2026-06-05T00:00:00Z".to_string(),
+            Instant::now(),
+            SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 12345),
+            "https".to_string(),
+            "POST".to_string(),
+            "sentry-internet-next.yuanfudao.com".to_string(),
+            443,
+            "/api/1189/envelope/".to_string(),
+            200,
+            vec![],
+            super::empty_body_preview(),
+            vec![],
+            None,
+            1024,
+            1024,
+        );
+        let (tx, rx) = mpsc::channel(1);
+        drop(rx);
+
+        forward_response_body(response_body, tx).await;
+
+        let session = store.get(&request_id).expect("session updated");
+        assert_eq!(session.error, None);
+        assert_eq!(session.response_body_preview.text, "ok");
+        assert_eq!(session.response_body_preview.size, 2);
     }
 
     #[test]
