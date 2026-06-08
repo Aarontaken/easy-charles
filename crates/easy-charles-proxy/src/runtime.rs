@@ -534,6 +534,7 @@ pub(crate) mod test_helpers {
         ensure_crypto_provider();
         let tempdir = tempfile::tempdir().expect("tempdir");
         let config = ProxyConfig {
+            listen_addr: "127.0.0.1:0".to_string(),
             data_dir: tempdir.path().to_path_buf(),
             ..Default::default()
         };

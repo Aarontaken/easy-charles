@@ -603,6 +603,8 @@ where
         request_body_preview,
     } = meta;
 
+    crate::throttle::delay_before_upstream_request(&runtime.throttle).await;
+
     // --- upstream request with timeout ---
     let response_result = tokio::time::timeout(
         UPSTREAM_RESPONSE_TIMEOUT,
@@ -800,7 +802,9 @@ where
         }
     }
     builder = builder.header(HOST, host_header(&host, port, &scheme));
-    let upstream_body = RequestCaptureBody::new(body, request_body_preview.clone()).boxed();
+    let upstream_body = RequestCaptureBody::new(body, request_body_preview.clone());
+    let upstream_body =
+        crate::throttle::UploadThrottledBody::new(upstream_body, runtime.throttle.clone()).boxed();
     let upstream_request = builder.body(upstream_body)?;
 
     let meta = RequestMeta {

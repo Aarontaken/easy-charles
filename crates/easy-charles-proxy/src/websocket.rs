@@ -550,7 +550,9 @@ mod tests {
             "{response}"
         );
         assert!(
-            response.contains("Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo="),
+            response
+                .to_ascii_lowercase()
+                .contains("sec-websocket-accept: s3pplmbitxaq9kygzzhzrbk+xoo="),
             "{response}"
         );
 

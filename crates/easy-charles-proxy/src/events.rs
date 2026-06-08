@@ -97,7 +97,6 @@ impl EventBus {
 mod tests {
     use super::*;
     use easy_charles_core::model::SessionSummary;
-    use easy_charles_core::throttle::ThrottleConfig;
 
     fn mk_summary(id: &str) -> SessionSummary {
         SessionSummary {
