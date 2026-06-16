@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>easy-charles</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%232563eb'/%3E%3Cpath d='M16 36h12l-5 15 25-29H34l6-12-24 26Z' fill='white'/%3E%3Ccircle cx='19' cy='18' r='5' fill='%23bfdbfe'/%3E%3Ccircle cx='47' cy='46' r='5' fill='%2393c5fd'/%3E%3C/svg%3E">
   <style>
     :root {
       --bg: #f8fafc;
@@ -1329,7 +1330,7 @@
       }
       if (n.type === 'object-end') return `<div class="json-row"><span class="indent">${indent}</span>}</div>`;
       if (n.type === 'array-end')  return `<div class="json-row"><span class="indent">${indent}</span>]</div>`;
-      const valHtml = n.type === 'string' ? `<span class="json-string">"${escapeHtml(n.value)}"</span>`
+      const valHtml = n.type === 'string' ? `<span class="json-string">${escapeHtml(JSON.stringify(n.value))}</span>`
                     : n.type === 'number' ? `<span class="json-number">${escapeHtml(String(n.value))}</span>`
                     : n.type === 'bool'   ? `<span class="json-bool">${escapeHtml(String(n.value))}</span>`
                     :                       `<span class="json-null">null</span>`;

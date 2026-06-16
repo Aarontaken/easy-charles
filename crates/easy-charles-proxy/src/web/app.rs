@@ -42,6 +42,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn render_includes_browser_tab_icon() {
+        let response = render("127.0.0.1:8888".parse().unwrap());
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        let html = std::str::from_utf8(&bytes).unwrap();
+        assert!(html.contains(r#"rel="icon""#), "favicon link missing");
+        assert!(
+            html.contains(r#"image/svg+xml"#),
+            "favicon should use an SVG icon"
+        );
+    }
+
+    #[tokio::test]
+    async fn json_tree_renders_string_values_as_json_literals() {
+        let response = render("127.0.0.1:8888".parse().unwrap());
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        let html = std::str::from_utf8(&bytes).unwrap();
+        assert!(
+            html.contains("escapeHtml(JSON.stringify(n.value))"),
+            "JSON tree strings should expose escaped characters such as newline as \\n"
+        );
+    }
+
+    #[tokio::test]
     async fn render_sets_no_store_so_browsers_pick_up_changes() {
         let response = render("127.0.0.1:8888".parse().unwrap());
         let cache_control = response
