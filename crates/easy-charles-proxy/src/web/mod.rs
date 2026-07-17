@@ -18,7 +18,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use bytes::Bytes;
 use easy_charles_core::storage::SessionStore;
-use http::header::CONTENT_TYPE;
+use http::header::{CONTENT_TYPE, LOCATION};
 use http::{Method, Request, Response, StatusCode};
 use http_body_util::BodyExt;
 use hyper::body::Incoming;
@@ -31,7 +31,7 @@ use crate::ProxyBody;
 pub(crate) fn is_local_path(path: &str) -> bool {
     matches!(
         path,
-        "/setup"
+        "/" | "/setup"
             | "/app"
             | "/cert"
             | "/check"
@@ -58,6 +58,9 @@ where
 {
     let method = request.method().clone();
     let path = request.uri().path().to_string();
+    if !is_local_path(&path) {
+        return Ok(plain(StatusCode::NOT_FOUND, "not found"));
+    }
     let query = request
         .uri()
         .query()
@@ -65,6 +68,7 @@ where
         .unwrap_or_default();
 
     match (method, path.as_str()) {
+        (Method::GET, "/") => Ok(app_redirect()),
         (Method::GET, "/setup") => Ok(setup::render(local_addr)),
         (Method::GET, "/app") => Ok(app::render(local_addr)),
         (Method::GET, "/check") => api::check(local_addr),
@@ -95,6 +99,15 @@ where
         }
         _ => Ok(plain(StatusCode::NOT_FOUND, "not found")),
     }
+}
+
+fn app_redirect() -> Response<ProxyBody> {
+    Response::builder()
+        .status(StatusCode::TEMPORARY_REDIRECT)
+        .header(LOCATION, "/app")
+        .header("Cache-Control", "no-store")
+        .body(crate::proxy_body::empty())
+        .unwrap_or_else(|err| error_response(err.into()))
 }
 
 pub(crate) fn response(
@@ -149,6 +162,14 @@ pub(crate) fn error_response(error: anyhow::Error) -> Response<ProxyBody> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn root_is_local_and_redirects_to_app() {
+        assert!(is_local_path("/"));
+        let response = app_redirect();
+        assert_eq!(response.status(), StatusCode::TEMPORARY_REDIRECT);
+        assert_eq!(response.headers().get(LOCATION).unwrap(), "/app");
+    }
 
     #[test]
     fn body_path_is_local() {

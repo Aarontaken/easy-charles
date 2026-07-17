@@ -465,29 +465,36 @@ where
     crate::forward::forward_request(&runtime, request, client_addr, "http".to_string(), None).await
 }
 
-fn is_local_request(request: &Request<Incoming>, local_addr: SocketAddr) -> bool {
-    if request.uri().scheme().is_some() {
-        // Absolute-form URI (proxy protocol): check the host before the path.
-        if !host_is_this_machine(request.uri().host(), local_addr.port()) {
-            return false;
-        }
-    }
-    web::is_local_path(request.uri().path())
+fn is_local_request<B>(request: &Request<B>, local_addr: SocketAddr) -> bool {
+    // Route every request aimed at this listener to the built-in web surface,
+    // including unknown paths. Letting an unknown self-target fall through to
+    // `forward_request` would connect back to the listener and recurse until
+    // the process exhausts its file descriptors.
+    let scheme = request.uri().scheme_str().unwrap_or("http");
+    let Some(authority) = crate::util::host_and_port(request.uri(), request.headers()) else {
+        return false;
+    };
+    let (host, port) = crate::util::parse_host_port(&authority, scheme);
+
+    port == local_addr.port() && host_is_this_machine(&host, local_addr.ip())
 }
 
-fn host_is_this_machine(host: Option<&str>, _port: u16) -> bool {
-    let Some(host) = host else { return false };
-    // URI host may include a port suffix (e.g. "192.168.1.5:8888").
-    let host = host.rsplit_once(':').map_or(host, |(h, _)| h);
-    if host == "127.0.0.1" || host.eq_ignore_ascii_case("localhost") {
-        return true;
+fn host_is_this_machine(host: &str, listen_ip: IpAddr) -> bool {
+    if host.eq_ignore_ascii_case("localhost") {
+        return listen_ip.is_unspecified() || listen_ip.is_loopback();
     }
-    for ip in crate::addr::host_local_ips() {
-        if host == ip.to_string() {
-            return true;
-        }
+
+    let Ok(target_ip) = host.parse::<IpAddr>() else {
+        return false;
+    };
+
+    if !listen_ip.is_unspecified() {
+        return target_ip == listen_ip;
     }
-    false
+
+    target_ip.is_unspecified()
+        || target_ip.is_loopback()
+        || crate::addr::host_local_ips().contains(&target_ip)
 }
 
 #[cfg(test)]
@@ -586,6 +593,46 @@ pub(crate) mod test_helpers {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn request(uri: &str, host: Option<&str>) -> Request<()> {
+        let mut builder = Request::builder().uri(uri);
+        if let Some(host) = host {
+            builder = builder.header(http::header::HOST, host);
+        }
+        builder.body(()).unwrap()
+    }
+
+    #[test]
+    fn absolute_form_self_target_is_always_local_even_for_unknown_paths() {
+        let listen: SocketAddr = "0.0.0.0:8888".parse().unwrap();
+        let request = request("http://127.0.0.1:8888/not-a-webui-route", None);
+
+        assert!(is_local_request(&request, listen));
+    }
+
+    #[test]
+    fn origin_form_self_target_is_local() {
+        let listen: SocketAddr = "0.0.0.0:8888".parse().unwrap();
+        let request = request("/", Some("127.0.0.1:8888"));
+
+        assert!(is_local_request(&request, listen));
+    }
+
+    #[test]
+    fn same_machine_on_another_port_is_forwarded_normally() {
+        let listen: SocketAddr = "0.0.0.0:8888".parse().unwrap();
+        let request = request("http://127.0.0.1:9999/app", None);
+
+        assert!(!is_local_request(&request, listen));
+    }
+
+    #[test]
+    fn external_host_using_webui_path_is_forwarded_normally() {
+        let listen: SocketAddr = "0.0.0.0:8888".parse().unwrap();
+        let request = request("http://example.com/app", None);
+
+        assert!(!is_local_request(&request, listen));
+    }
 
     #[test]
     fn clear_sessions_returns_count_and_empties_store() {
