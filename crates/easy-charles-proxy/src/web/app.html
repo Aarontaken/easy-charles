@@ -162,7 +162,12 @@
       display: grid; grid-template-columns: 60% 6px 40%; min-height: 0;
       transition: grid-template-columns var(--ec-dur-mid) var(--ec-ease);
     }
-    .main.hero-mode { grid-template-columns: 1fr; }
+    .main.hero-mode {
+      grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr);
+      min-width: 0; width: 100%; max-width: 100vw; overflow: hidden;
+    }
+    .main.hero-mode .splitter { display: none; }
+    .main.hero-mode .hero-wrap { grid-area: 1 / 1; }
     .main.no-selection { grid-template-columns: 1fr 0 0; }
     .splitter {
       background: var(--border-soft); cursor: col-resize;
@@ -265,25 +270,104 @@
     .headers-list .name { color: var(--accent); }
     .headers-list .value { color: var(--text); word-break: break-all; }
 
+    .hero-wrap {
+      position: relative; width: 100%; height: 100%; min-height: 0;
+      display: grid; place-items: center; overflow: auto;
+      padding: clamp(16px, 3vw, 40px);
+      background:
+        radial-gradient(circle at 50% 18%, var(--accent-soft), transparent 34%),
+        var(--bg);
+    }
     .hero {
-      padding: 40px 20px; text-align: center;
-      display: flex; flex-direction: column; align-items: center; gap: 14px;
-      max-width: 480px; margin: 32px auto; color: var(--text);
+      position: relative;
+      display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 28px;
+      width: min(760px, 100%); margin: 0; padding: 30px;
+      color: var(--text); text-align: left;
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 20px;
+      box-shadow: 0 24px 64px rgba(15,23,42,0.14), 0 2px 8px rgba(15,23,42,0.06);
     }
-    .hero .qr { width: 200px; height: 200px; padding: 10px; background: white; border-radius: 12px; box-shadow: 0 4px 14px rgba(15,23,42,0.08); }
-    .hero .qr svg { width: 100%; height: 100%; }
-    .hero h2 { margin: 0; font-size: 18px; }
-    .hero .proxy-line { font-size: 14px; color: var(--text); display: flex; align-items: center; gap: 8px; }
-    .hero .proxy-line code { background: var(--accent-soft); color: var(--accent); padding: 2px 8px; border-radius: 6px; font-size: 13px; }
-    .hero ol { text-align: left; font-size: 13px; line-height: 1.85; margin: 0; padding-left: 22px; color: var(--text); }
-    .hero .waiting { padding: 8px 14px; border-radius: 8px; background: var(--accent-soft); color: var(--accent); font-size: 12px; }
+    [data-theme="dark"] .hero { box-shadow: 0 28px 72px rgba(0,0,0,0.38), 0 2px 8px rgba(0,0,0,0.28); }
+    .hero-qr-pane {
+      display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 12px;
+      min-width: 0; padding: 18px;
+      background: var(--surface-2); border: 1px solid var(--border-soft); border-radius: 16px;
+    }
+    .hero .qr {
+      width: 184px; height: 184px; padding: 10px;
+      background: white; border: 1px solid rgba(15,23,42,0.08); border-radius: 14px;
+      box-shadow: 0 8px 24px rgba(15,23,42,0.10);
+    }
+    .hero .qr svg { display: block; width: 100%; height: 100%; }
+    .hero-scan-note { color: var(--muted); font-size: 11px; }
+    .hero-content { display: flex; flex-direction: column; justify-content: center; min-width: 0; padding-right: 10px; }
+    .hero-kicker {
+      display: inline-flex; align-items: center; gap: 6px; align-self: flex-start;
+      margin-bottom: 7px; color: var(--accent); font-size: 11px; font-weight: 700;
+      letter-spacing: 0.08em;
+    }
+    .hero-kicker .ic { width: 13px; height: 13px; }
+    .hero h2 { margin: 0; font-size: 22px; line-height: 1.25; letter-spacing: -0.02em; }
+    .hero-intro { margin: 7px 0 18px; color: var(--muted); font-size: 12px; line-height: 1.6; }
+    .hero-proxy-card {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 10px 12px; background: var(--accent-soft);
+      border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent); border-radius: 10px;
+    }
+    .hero-proxy-meta { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+    .hero-proxy-label { color: var(--muted); font-size: 10px; }
+    .hero .proxy-line { display: flex; align-items: center; min-width: 0; }
+    .hero .proxy-line code {
+      overflow: hidden; color: var(--accent); font-size: 14px; font-weight: 700;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      text-overflow: ellipsis; white-space: nowrap;
+    }
+    .hero .copy-btn {
+      flex: none; display: inline-flex; align-items: center; gap: 5px;
+      height: 30px; margin: 0; padding: 0 9px;
+      background: var(--surface); border: 1px solid var(--border); border-radius: 7px;
+      color: var(--text); font-size: 11px; cursor: pointer;
+      transition: border-color var(--ec-dur-fast) var(--ec-ease), color var(--ec-dur-fast) var(--ec-ease), background var(--ec-dur-fast) var(--ec-ease);
+    }
+    .hero .copy-btn:hover { color: var(--accent); border-color: var(--accent); }
+    .hero .copy-btn .ic { width: 12px; height: 12px; }
+    .hero ol { display: grid; gap: 9px; margin: 17px 0 0; padding: 0; list-style: none; }
+    .hero li { display: grid; grid-template-columns: 22px 1fr; gap: 9px; align-items: start; color: var(--text); font-size: 12px; line-height: 1.55; }
+    .hero-step-index {
+      display: grid; place-items: center; width: 22px; height: 22px;
+      background: var(--surface-2); border: 1px solid var(--border); border-radius: 50%;
+      color: var(--muted); font-size: 10px; font-weight: 700;
+    }
+    .hero .waiting {
+      display: flex; align-items: center; gap: 8px;
+      margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--border-soft);
+      color: var(--muted); font-size: 11px;
+    }
+    .hero .waiting::before {
+      content: ""; width: 7px; height: 7px; flex: none;
+      background: var(--accent); border-radius: 50%; box-shadow: 0 0 0 4px var(--accent-soft);
+      animation: hero-waiting-pulse 1.8s ease-in-out infinite;
+    }
+    @keyframes hero-waiting-pulse { 50% { opacity: 0.45; transform: scale(0.82); } }
     .hero .close-x {
-      position: absolute; top: 8px; right: 8px;
-      width: 28px; height: 28px; border-radius: 50%;
-      background: transparent; border: 1px solid var(--border); color: var(--muted);
-      cursor: pointer; font-size: 14px;
+      position: absolute; top: 14px; right: 14px; z-index: 1;
+      display: grid; place-items: center; width: 32px; height: 32px; padding: 0;
+      background: var(--surface-2); border: 1px solid var(--border); border-radius: 9px;
+      color: var(--muted); cursor: pointer;
+      transition: color var(--ec-dur-fast) var(--ec-ease), border-color var(--ec-dur-fast) var(--ec-ease), background var(--ec-dur-fast) var(--ec-ease);
     }
-    .hero-wrap { position: relative; width: 100%; }
+    .hero .close-x:hover { color: var(--text); border-color: var(--muted); background: var(--surface); }
+    .hero .close-x:focus-visible, .hero .copy-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .hero .close-x .ic { width: 15px; height: 15px; }
+
+    @media (max-width: 720px) {
+      .hero-wrap { place-items: start center; padding: 12px; }
+      .hero { grid-template-columns: 1fr; gap: 20px; padding: 22px; border-radius: 16px; }
+      .hero-qr-pane { padding: 14px; }
+      .hero .qr { width: 164px; height: 164px; }
+      .hero-content { padding-right: 0; }
+      .hero .close-x { top: 10px; right: 10px; }
+    }
 
     .toast {
       position: fixed; bottom: 20px; right: 20px; padding: 10px 14px;
@@ -2045,19 +2129,30 @@
         hero.id = "hero";
         hero.className = "hero-wrap";
         hero.innerHTML = `
-          ${state.heroOpen === true ? `<button class="close-x" id="hero-close" type="button" title="关闭">×</button>` : ""}
-          <div class="hero">
-            <div class="qr" id="hero-qr">…</div>
-            <h2>扫码下载证书</h2>
-            <div class="proxy-line">代理设为 <code id="hero-proxy">${escapeHtml(proxy)}</code>
-              <button class="copy-btn" id="hero-copy" type="button">复制</button>
+          <div class="hero" role="dialog" aria-labelledby="hero-title">
+            ${state.heroOpen === true ? `<button class="close-x" id="hero-close" type="button" title="关闭接入面板" aria-label="关闭接入面板"><svg class="ic" aria-hidden="true"><use href="#ic-x"/></svg></button>` : ""}
+            <div class="hero-qr-pane">
+              <div class="qr" id="hero-qr" aria-label="证书下载二维码">…</div>
+              <div class="hero-scan-note">使用手机相机扫码</div>
             </div>
-            <ol>
-              <li>Wi-Fi 代理设为上面这个地址</li>
-              <li>用相机扫码下载并安装 CA 证书</li>
-              <li>访问任意 HTTPS 站点，设备会出现在上方设备栏</li>
-            </ol>
-            <div class="waiting" id="hero-waiting">⏳ 等待手机连接…</div>
+            <div class="hero-content">
+              <div class="hero-kicker"><svg class="ic" aria-hidden="true"><use href="#ic-plug"/></svg>接入新设备</div>
+              <h2 id="hero-title">扫码安装证书</h2>
+              <p class="hero-intro">完成下面三步，即可开始抓取手机上的 HTTPS 请求。</p>
+              <div class="hero-proxy-card">
+                <div class="hero-proxy-meta">
+                  <span class="hero-proxy-label">Wi-Fi 代理地址</span>
+                  <div class="proxy-line"><code id="hero-proxy">${escapeHtml(proxy)}</code></div>
+                </div>
+                <button class="copy-btn" id="hero-copy" type="button"><svg class="ic" aria-hidden="true"><use href="#ic-clipboard"/></svg>复制</button>
+              </div>
+              <ol>
+                <li><span class="hero-step-index">1</span><span>在手机 Wi-Fi 设置中，将代理设为上面的地址</span></li>
+                <li><span class="hero-step-index">2</span><span>用手机相机扫描二维码，下载并安装 CA 证书</span></li>
+                <li><span class="hero-step-index">3</span><span>访问任意 HTTPS 站点，设备会自动出现在顶部设备栏</span></li>
+              </ol>
+              <div class="waiting" id="hero-waiting">等待手机连接，连接成功后会自动刷新</div>
+            </div>
           </div>
         `;
         host.appendChild(hero);
@@ -2078,10 +2173,11 @@
           btn.className = "close-x";
           btn.id = "hero-close";
           btn.type = "button";
-          btn.title = "关闭";
-          btn.textContent = "×";
+          btn.title = "关闭接入面板";
+          btn.setAttribute("aria-label", "关闭接入面板");
+          btn.innerHTML = `<svg class="ic" aria-hidden="true"><use href="#ic-x"/></svg>`;
           btn.addEventListener("click", () => { state.heroOpen = false; renderHero(); });
-          hero.insertBefore(btn, hero.firstChild);
+          hero.querySelector(".hero")?.prepend(btn);
         } else if (state.heroOpen !== true && existingClose) {
           existingClose.remove();
         }
