@@ -429,26 +429,43 @@ where
 async fn forward_response_body<S, B>(
     mut body: StreamingCaptureBody<S, B>,
     tx: mpsc::Sender<io::Result<Frame<bytes::Bytes>>>,
+    mut media_capture: Option<crate::media::MediaCapture>,
 ) where
     S: SessionStore + 'static,
     B: Body<Data = bytes::Bytes> + Unpin,
     B::Error: std::error::Error + 'static,
 {
+    let runtime = Arc::clone(&body.runtime);
+    let request_id = body.request_id.clone();
+    let mut client_open = true;
+    let mut stream_error = None;
+
     while let Some(frame) = body.frame().await {
         match frame {
             Ok(frame) => {
-                if tx.send(Ok(frame)).await.is_err() {
-                    break;
+                if let (Some(capture), Some(data)) = (&mut media_capture, frame.data_ref()) {
+                    capture.write_chunk(data).await;
+                }
+                if client_open && tx.send(Ok(frame)).await.is_err() {
+                    client_open = false;
                 }
             }
             Err(error) => {
-                let _ = tx.send(Err(error)).await;
+                stream_error = Some(error.to_string());
+                if client_open {
+                    let _ = tx.send(Err(error)).await;
+                }
                 break;
             }
         }
     }
 
-    while body.frame().await.is_some() {}
+    if let Some(capture) = media_capture {
+        capture.finish(stream_error).await;
+        if let Some(session) = runtime.get_session(&request_id) {
+            runtime.update_session(session);
+        }
+    }
 }
 
 fn response_preview_from_capture(
@@ -659,6 +676,18 @@ where
                 .and_then(|v| v.to_str().ok())
                 .map(|s| s.to_ascii_lowercase());
 
+            let response_content_type =
+                easy_charles_core::model::parse_content_type(&response_headers_raw);
+            let media_capture = match response_content_type.as_deref() {
+                Some(content_type) => {
+                    runtime
+                        .media_bodies
+                        .begin_capture(&request_id, content_type, content_encoding.as_deref())
+                        .await
+                }
+                None => None,
+            };
+
             let response_body = StreamingCaptureBody::new(
                 response.into_body(),
                 Arc::clone(runtime),
@@ -680,7 +709,7 @@ where
                 runtime.config.max_wire_body_bytes,
             );
             let (body_tx, body_rx) = mpsc::channel(8);
-            tokio::spawn(forward_response_body(response_body, body_tx));
+            tokio::spawn(forward_response_body(response_body, body_tx, media_capture));
             let mut builder = Response::builder().status(status);
             for header in &response_headers_raw {
                 builder = builder.header(&header.name, &header.value);
@@ -975,7 +1004,7 @@ mod tests {
         let (tx, rx) = mpsc::channel(1);
         drop(rx);
 
-        forward_response_body(response_body, tx).await;
+        forward_response_body(response_body, tx, None).await;
 
         let session = store.get(&request_id).expect("session updated");
         assert_eq!(session.error, None);

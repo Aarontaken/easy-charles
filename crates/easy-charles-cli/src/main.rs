@@ -89,6 +89,8 @@ async fn main() -> std::process::ExitCode {
         run_args.no_open,
         run_args.max_sessions,
         run_args.max_body_bytes,
+        run_args.max_media_body_bytes,
+        run_args.max_media_cache_bytes,
         run_args.ready_file,
     )
     .await
@@ -110,6 +112,8 @@ async fn start_command(
     no_open: bool,
     max_sessions: usize,
     max_body_bytes: usize,
+    max_media_body_bytes: usize,
+    max_media_cache_bytes: usize,
     ready_file: Option<PathBuf>,
 ) -> Result<()> {
     let upstream_proxy = upstream_proxy
@@ -132,6 +136,8 @@ async fn start_command(
     let config = ProxyConfig {
         listen_addr: listen.clone(),
         max_body_bytes,
+        max_media_body_bytes,
+        max_media_cache_bytes,
         max_sessions,
         upstream_proxy: upstream_proxy.clone(),
         client_allowlist: client_allowlist.clone(),
@@ -139,6 +145,8 @@ async fn start_command(
     };
     let configured_max_sessions = config.max_sessions;
     let configured_max_body_bytes = config.max_body_bytes;
+    let configured_max_media_body_bytes = config.max_media_body_bytes;
+    let configured_max_media_cache_bytes = config.max_media_cache_bytes;
     let store = Arc::new(MemorySessionStore::new(config.max_sessions));
     let runtime = ProxyRuntime::new(config, store)?;
     let suggested = runtime.suggested_bind_addresses();
@@ -159,6 +167,11 @@ async fn start_command(
         "capture memory: max sessions {}, body preview {}",
         configured_max_sessions,
         format_byte_size(configured_max_body_bytes)
+    );
+    println!(
+        "media preview cache: {} per response, {} total",
+        format_byte_size(configured_max_media_body_bytes),
+        format_byte_size(configured_max_media_cache_bytes)
     );
 
     if loopback_only {

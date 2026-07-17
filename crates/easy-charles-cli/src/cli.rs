@@ -32,6 +32,20 @@ pub struct RunArgs {
         value_parser = parse_byte_size
     )]
     pub max_body_bytes: usize,
+    /// Maximum complete media response cached per session for WebUI preview.
+    #[arg(
+        long = "max-media-body-bytes",
+        default_value = "64m",
+        value_parser = parse_byte_size
+    )]
+    pub max_media_body_bytes: usize,
+    /// Maximum total disk space used by complete WebUI media previews.
+    #[arg(
+        long = "max-media-cache-bytes",
+        default_value = "512m",
+        value_parser = parse_byte_size
+    )]
+    pub max_media_cache_bytes: usize,
     /// Atomically write a JSON readiness payload to PATH once bound.
     #[arg(long, value_name = "PATH")]
     pub ready_file: Option<PathBuf>,

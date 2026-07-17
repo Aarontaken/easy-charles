@@ -24,6 +24,8 @@
       --code-fg: #0f172a;
       --row-active: #eff6ff;
       --row-active-bar: #2563eb;
+      --checker-a: #f8fafc;
+      --checker-b: #d7dee8;
 
       /* ====== ec-inspect tokens (added by task 7) ====== */
       --ec-type-api: #6366f1;
@@ -71,6 +73,8 @@
       --code-fg: #a5b4fc;
       --row-active: rgba(59,130,246,0.15);
       --row-active-bar: #3b82f6;
+      --checker-a: #334155;
+      --checker-b: #526174;
       --ec-shadow-pop: 0 4px 12px rgba(0,0,0,0.45);
     }
     * { box-sizing: border-box; }
@@ -499,7 +503,7 @@
     #img-preview .ec-img-frame {
       display: flex; align-items: center; justify-content: center;
       min-height: 80px; max-height: 60vh;
-      background: repeating-conic-gradient(var(--surface-2) 0 25%, transparent 0 50%) 0 / 16px 16px;
+      background: repeating-conic-gradient(var(--checker-a) 0 25%, var(--checker-b) 0 50%) 0 / 12px 12px;
       border: 1px solid var(--border); border-radius: 6px; overflow: hidden;
     }
     #img-preview .ec-img-frame img { display: block; max-width: 420px; max-height: 60vh; }
@@ -519,9 +523,22 @@
 
     /* ====== media preview (task 14) ====== */
     .ec-preview { display: flex; flex-direction: column; gap: var(--ec-sp-3); align-items: center; padding: var(--ec-sp-3) 0; }
-    .ec-preview.img img { max-width: 100%; max-height: 70vh; border: 1px solid var(--border); border-radius: 6px; box-shadow: var(--ec-shadow-pop); background: repeating-conic-gradient(#e5e7eb 0 25%, transparent 0 50%) 0 / 16px 16px; }
+    .ec-preview-img-stage { width: min(100%, 640px); min-height: 180px; display: flex; align-items: center; justify-content: center; padding: 24px; border: 1px solid var(--border); border-radius: 6px; box-shadow: var(--ec-shadow-pop); overflow: auto; background: repeating-conic-gradient(var(--checker-a) 0 25%, var(--checker-b) 0 50%) 0 / 12px 12px; }
+    .ec-preview-img-stage[data-bg="light"] { background: #fff; }
+    .ec-preview-img-stage[data-bg="dark"] { background: #111827; }
+    .ec-preview.img img { display: block; max-width: 100%; max-height: 70vh; }
+    .ec-preview.img img.is-vector { width: min(160px, 45vw); height: auto; }
     .ec-preview-meta { font-size: 11px; }
-    .ec-preview-actions { display: flex; gap: var(--ec-sp-2); }
+    .ec-preview-actions { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: var(--ec-sp-2); }
+    .ec-preview-bg-switch { display: inline-flex; align-items: center; gap: 3px; padding: 3px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); }
+    .ec-preview-bg-switch button { width: 22px; height: 22px; padding: 0; border: 1px solid var(--border); border-radius: 4px; cursor: pointer; }
+    .ec-preview-bg-switch button[aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .ec-preview-bg-switch [data-preview-bg="checker"] { background: repeating-conic-gradient(#f8fafc 0 25%, #94a3b8 0 50%) 0 / 8px 8px; }
+    .ec-preview-bg-switch [data-preview-bg="light"] { background: #fff; }
+    .ec-preview-bg-switch [data-preview-bg="dark"] { background: #111827; }
+    .ec-media-state { display: grid; gap: var(--ec-sp-3); align-content: start; padding: var(--ec-sp-4); border: 1px solid var(--border); border-radius: 6px; background: var(--surface-2); }
+    .ec-media-state strong { font-size: 13px; }
+    .ec-media-error { color: var(--err); font-size: 12px; }
     .ec-font-sample { padding: 16px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); }
     /* ====== end task 14 ====== */
 
@@ -1594,48 +1611,83 @@
     }
 
     // ===== media preview (task 14) ===============================
+    function responseContentType(session) {
+      return session.response_content_type
+        ?? (session.response_headers || []).find(h => h.name.toLowerCase() === 'content-type')?.value?.split(';')[0]?.trim()?.toLowerCase()
+        ?? '';
+    }
+
+    let mediaPreviewBg = 'checker';
+
+    function renderMediaBackgroundSwitch() {
+      return `<div class="ec-preview-bg-switch" role="group" aria-label="预览背景">
+        <button data-preview-bg="checker" aria-label="透明格背景" title="透明格背景" aria-pressed="${mediaPreviewBg === 'checker'}" type="button"></button>
+        <button data-preview-bg="light" aria-label="浅色背景" title="浅色背景" aria-pressed="${mediaPreviewBg === 'light'}" type="button"></button>
+        <button data-preview-bg="dark" aria-label="深色背景" title="深色背景" aria-pressed="${mediaPreviewBg === 'dark'}" type="button"></button>
+      </div>`;
+    }
+
     function renderPreviewTabContent(session) {
-      const ct = session.response_content_type ?? '';
+      const ct = responseContentType(session);
       const url = `/__easy_charles_api/sessions/${encodeURIComponent(session.id)}/body?dir=resp&inline=1`;
       const trunc = session.response_body_preview?.truncated;
-      const truncBanner = trunc
-        ? `<div class="ec-json-banner">已截断 ${session.response_body_preview.text?.length ?? '?'} / ${session.response_body_preview.size} 字节，预览可能不完整。<a href="${url.replace('inline=1', 'inline=0')}">下载完整 body</a></div>`
-        : '';
+      const storage = session.response_body_storage ?? { state: trunc ? 'missing' : 'preview' };
+      const hasCompleteBody = storage.state === 'complete' || !trunc;
+      if (!hasCompleteBody) {
+        const messages = {
+          capturing: ['正在完成媒体捕获', '响应仍在传输或缓存文件正在收尾，完成后会自动刷新。'],
+          too_large: ['媒体超过缓存上限', `响应大小 ${fmtBytes(storage.total_size)}，单条完整预览上限 ${fmtBytes(storage.max_size)}。可提高 --max-media-body-bytes 后重新触发请求。`],
+          evicted: ['完整媒体已被淘汰', '缓存空间达到上限后，较早的完整媒体会被自动清理。重新触发该请求即可再次预览。'],
+          failed: ['完整媒体捕获失败', storage.message || '缓存文件未能完整写入。'],
+          missing: ['只有截断的旧预览', '这条请求产生于完整媒体缓存启用之前，或其类型当时未被识别。重新触发请求即可生成可靠预览。']
+        };
+        const [title, detail] = messages[storage.state] || ['完整媒体不可用', '当前只有截断片段，已停止直接渲染，避免展示损坏内容。'];
+        return `<div class="ec-media-state">
+          <strong>${escapeHtml(title)}</strong>
+          <div class="muted">${escapeHtml(detail)}</div>
+          ${storage.state === 'capturing' ? '<div><button class="ec-btn" data-act="refresh-media" type="button"><svg class="ic"><use href="#ic-spinner"/></svg> 刷新状态</button></div>' : ''}
+        </div>`;
+      }
+      const sourceMeta = storage.state === 'complete'
+        ? `完整缓存 ${fmtBytes(storage.stored_size)}`
+        : `完整响应 ${fmtBytes(session.response_body_preview?.size)}`;
       const dl = `<a class="ec-btn" href="${url.replace('inline=1', 'inline=0')}" download="${session.id}-resp.bin"><svg class="ic"><use href="#ic-download"/></svg> 下载</a>`;
       const newWin = `<a class="ec-btn" href="${url}" target="_blank"><svg class="ic"><use href="#ic-external-link"/></svg> 在新窗口打开</a>`;
 
       if (ct.startsWith('image/')) {
-        return `${truncBanner}
-          <div class="ec-preview img">
-            <img id="ec-preview-img" src="${url}" alt="response">
-            <div class="ec-preview-meta muted">
-              <span id="ec-preview-dim">加载中...</span> · ${escapeHtml(fmtBytes(session.response_body_preview?.size))} · ${escapeHtml(ct)}
+        return `<div class="ec-preview img">
+            <div class="ec-preview-img-stage" data-bg="${mediaPreviewBg}">
+              <img id="ec-preview-img" class="${ct === 'image/svg+xml' ? 'is-vector' : ''}" src="${url}" alt="response">
             </div>
-            <div class="ec-preview-actions">${dl}${newWin}</div>
+            <div class="ec-preview-meta muted">
+              <span id="ec-preview-dim">加载中...</span> · ${escapeHtml(sourceMeta)} · ${escapeHtml(ct)}
+            </div>
+            <div class="ec-media-error" hidden></div>
+            <div class="ec-preview-actions">${renderMediaBackgroundSwitch()}${dl}${newWin}</div>
           </div>
         `;
       }
       if (ct.startsWith('video/')) {
-        return `${truncBanner}<video controls preload="metadata" src="${url}" style="max-width:100%"></video><div class="ec-preview-actions">${dl}${newWin}</div>`;
+        return `<div class="ec-preview"><video id="ec-preview-media" controls preload="metadata" src="${url}" style="max-width:100%"></video><div class="ec-preview-meta muted">${escapeHtml(sourceMeta)} · ${escapeHtml(ct)}</div><div class="ec-media-error" hidden></div><div class="ec-preview-actions">${dl}${newWin}</div></div>`;
       }
       if (ct.startsWith('audio/')) {
-        return `${truncBanner}<audio controls src="${url}"></audio><div class="ec-preview-actions">${dl}${newWin}</div>`;
+        return `<div class="ec-preview"><audio id="ec-preview-media" controls preload="metadata" src="${url}"></audio><div class="ec-preview-meta muted">${escapeHtml(sourceMeta)} · ${escapeHtml(ct)}</div><div class="ec-media-error" hidden></div><div class="ec-preview-actions">${dl}${newWin}</div></div>`;
       }
-      if (ct.startsWith('font/') || ct.startsWith('application/font')) {
+      if (ct.startsWith('font/') || ct.startsWith('application/font') || ct.startsWith('application/x-font') || ct === 'application/vnd.ms-fontobject') {
         const family = `ec-fp-${session.id}`;
         const fmt = ct.includes('woff2') ? 'woff2' : ct.includes('woff') ? 'woff' : ct.includes('ttf') ? 'truetype' : 'opentype';
-        return `${truncBanner}
+        return `
           <style>@font-face { font-family: '${family}'; src: url('${url}') format('${fmt}'); }</style>
           <div class="ec-font-sample" style="font-family:'${family}', sans-serif; font-size: 24px; line-height: 1.6;">
             The quick brown fox jumps over the lazy dog<br>
             中文示例文本：你好，世界 0123456789
           </div>
-          <div class="ec-preview-meta muted">${escapeHtml(ct)} · ${escapeHtml(fmtBytes(session.response_body_preview?.size))}</div>
+          <div class="ec-preview-meta muted">${escapeHtml(ct)} · ${escapeHtml(sourceMeta)}</div>
           <div class="ec-preview-actions">${dl}${newWin}</div>
         `;
       }
       if (ct === 'application/pdf') {
-        return `${truncBanner}<embed src="${url}" type="application/pdf" style="width:100%; height:600px"><div class="ec-preview-actions">${dl}${newWin}</div>`;
+        return `<embed src="${url}" type="application/pdf" style="width:100%; height:600px"><div class="ec-preview-meta muted">${escapeHtml(sourceMeta)} · ${escapeHtml(ct)}</div><div class="ec-preview-actions">${dl}${newWin}</div>`;
       }
       return `<div class="muted">该响应类型暂不支持媒体预览（${escapeHtml(ct || 'unknown')}）</div>`;
     }
@@ -1647,7 +1699,27 @@
           const dim = els.detailPane.querySelector('#ec-preview-dim');
           if (dim) dim.textContent = e.target.naturalWidth + '×' + e.target.naturalHeight;
         });
+        img.addEventListener('error', () => showMediaLoadError());
       }
+      const media = els.detailPane.querySelector('#ec-preview-media');
+      if (media) media.addEventListener('error', () => showMediaLoadError());
+      const stage = els.detailPane.querySelector('.ec-preview-img-stage');
+      for (const button of els.detailPane.querySelectorAll('[data-preview-bg]')) {
+        button.addEventListener('click', () => {
+          mediaPreviewBg = button.dataset.previewBg;
+          if (stage) stage.dataset.bg = mediaPreviewBg;
+          for (const peer of els.detailPane.querySelectorAll('[data-preview-bg]')) {
+            peer.setAttribute('aria-pressed', String(peer.dataset.previewBg === mediaPreviewBg));
+          }
+        });
+      }
+    }
+
+    function showMediaLoadError() {
+      const error = els.detailPane.querySelector('.ec-media-error');
+      if (!error) return;
+      error.hidden = false;
+      error.textContent = '媒体加载失败。响应格式、编码或浏览器解码能力可能不兼容，可尝试下载后打开。';
     }
     // ===== end media preview =====================================
     // ===== end classifier ========================================
@@ -2713,15 +2785,17 @@
     }
 
     function shouldShowPreviewTab(session) {
-      const ct = session.response_content_type
-        ?? (session.response_headers || []).find(h => h.name.toLowerCase() === 'content-type')?.value?.split(';')[0]?.trim()?.toLowerCase()
-        ?? '';
+      const ct = responseContentType(session);
       return ct.startsWith('image/') || ct.startsWith('video/') || ct.startsWith('audio/')
-          || ct.startsWith('font/') || ct.startsWith('application/font') || ct === 'application/pdf';
+          || ct.startsWith('font/') || ct.startsWith('application/font')
+          || ct.startsWith('application/x-font') || ct === 'application/vnd.ms-fontobject'
+          || ct === 'application/pdf';
     }
 
     function handleDetailAction(act, session, btn) {
       switch (act) {
+        case 'refresh-media':
+          loadDetail(session.id); break;
         case 'copy-url':
           copyText(`${session.scheme}://${session.host}:${session.port}${session.path}`);
           flashCopied(btn, '已复制 URL'); break;
@@ -2831,7 +2905,7 @@
               <div>Client</div><div>${escapeHtml(session.client_addr)}</div>
               <div>Duration</div><div>${escapeHtml(fmtDur(session.duration_ms))}</div>
               <div>Response Size</div><div>${escapeHtml(fmtBytes(session.response_body_preview?.size))}</div>
-              <div>Content-Type</div><div>${escapeHtml(session.response_content_type ?? '-')}</div>
+              <div>Content-Type</div><div>${escapeHtml(responseContentType(session) || '-')}</div>
               <div>Error</div><div>${escapeHtml(session.error ?? "-")}</div>
             </div>
           `;

@@ -66,6 +66,11 @@ where
         .query()
         .map(ToOwned::to_owned)
         .unwrap_or_default();
+    let range_header = request
+        .headers()
+        .get(http::header::RANGE)
+        .and_then(|value| value.to_str().ok())
+        .map(ToOwned::to_owned);
 
     match (method, path.as_str()) {
         (Method::GET, "/") => Ok(app_redirect()),
@@ -91,7 +96,7 @@ where
         (Method::GET, _)
             if path.starts_with("/__easy_charles_api/sessions/") && path.ends_with("/body") =>
         {
-            Ok(api::session_body(runtime, &path, &query))
+            Ok(api::session_body(runtime, &path, &query, range_header.as_deref()).await)
         }
         (Method::GET, _) if path.starts_with("/__easy_charles_api/sessions/") => {
             let id = path.trim_start_matches("/__easy_charles_api/sessions/");

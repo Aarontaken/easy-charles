@@ -3,6 +3,8 @@ use std::path::PathBuf;
 
 pub const DEFAULT_MAX_BODY_BYTES: usize = 1024 * 1024;
 pub const DEFAULT_MAX_WIRE_BODY_BYTES: usize = 16 * 1024 * 1024;
+pub const DEFAULT_MAX_MEDIA_BODY_BYTES: usize = 64 * 1024 * 1024;
+pub const DEFAULT_MAX_MEDIA_CACHE_BYTES: usize = 512 * 1024 * 1024;
 pub const DEFAULT_MAX_SESSIONS: usize = 5_000;
 
 #[derive(Debug, Clone)]
@@ -11,6 +13,10 @@ pub struct ProxyConfig {
     pub max_body_bytes: usize,
     /// Hard cap on request/response bodies read into memory during capture.
     pub max_wire_body_bytes: usize,
+    /// Maximum full response body written to disk for one media preview.
+    pub max_media_body_bytes: usize,
+    /// Maximum aggregate size of the on-disk media preview cache.
+    pub max_media_cache_bytes: usize,
     pub max_sessions: usize,
     pub data_dir: PathBuf,
     /// Optional upstream HTTP proxy. When set, every request the proxy
@@ -148,6 +154,8 @@ impl Default for ProxyConfig {
             listen_addr: "0.0.0.0:8888".to_string(),
             max_body_bytes: DEFAULT_MAX_BODY_BYTES,
             max_wire_body_bytes: DEFAULT_MAX_WIRE_BODY_BYTES,
+            max_media_body_bytes: DEFAULT_MAX_MEDIA_BODY_BYTES,
+            max_media_cache_bytes: DEFAULT_MAX_MEDIA_CACHE_BYTES,
             max_sessions: DEFAULT_MAX_SESSIONS,
             data_dir: PathBuf::from(".easy-charles"),
             upstream_proxy: None,

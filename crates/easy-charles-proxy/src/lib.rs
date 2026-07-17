@@ -22,6 +22,7 @@ mod clients;
 mod connect;
 mod fdlimit;
 mod forward;
+mod media;
 mod qr;
 mod runtime;
 mod throttle;

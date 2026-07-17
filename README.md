@@ -29,6 +29,10 @@ Useful flags:
   (default `5000`).
 - `--max-body-bytes SIZE` — cap per-direction body preview memory; supports
   `k`, `m`, `g` suffixes (default `1m`). Uploads/downloads still stream through.
+- `--max-media-body-bytes SIZE` — cap one complete image/audio/video/PDF/font
+  cached on disk for reliable WebUI preview (default `64m`).
+- `--max-media-cache-bytes SIZE` — cap the aggregate on-disk media preview
+  cache; oldest complete entries are evicted first (default `512m`).
 - `--ready-file PATH` — write a small JSON file (atomically) once the
   daemon is bound, so an automation agent can poll and then read the
   effective `primary_address`, `listen`, `cert_url`, and `pid`.

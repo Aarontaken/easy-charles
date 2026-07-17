@@ -5,9 +5,15 @@ use anyhow::Result;
 use easy_charles_core::model::SessionFilter;
 use easy_charles_core::storage::SessionStore;
 use easy_charles_core::throttle::ThrottleConfig;
-use http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
+use http::header::{
+    ACCEPT_RANGES, CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_ENCODING, CONTENT_LENGTH,
+    CONTENT_RANGE, CONTENT_TYPE,
+};
 use http::{Response, StatusCode};
+use http_body::Frame;
 use serde_json::json;
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
+use tokio_stream::wrappers::ReceiverStream;
 
 use crate::runtime::ProxyRuntime;
 use crate::ProxyBody;
@@ -106,7 +112,24 @@ where
 {
     match runtime.get_session(id) {
         Some(session) => {
-            let body = match serde_json::to_string_pretty(&session) {
+            let content_type =
+                easy_charles_core::model::parse_content_type(&session.response_headers);
+            let mut value = match serde_json::to_value(&session) {
+                Ok(value) => value,
+                Err(error) => return super::error_response(error.into()),
+            };
+            if let Some(object) = value.as_object_mut() {
+                let status = runtime
+                    .media_bodies
+                    .status(&session.id, content_type.as_deref());
+                match serde_json::to_value(status) {
+                    Ok(status) => {
+                        object.insert("response_body_storage".to_string(), status);
+                    }
+                    Err(error) => return super::error_response(error.into()),
+                }
+            }
+            let body = match serde_json::to_string_pretty(&value) {
                 Ok(body) => body,
                 Err(error) => return super::error_response(error.into()),
             };
@@ -124,10 +147,11 @@ where
 /// guaranteed safe to download or stream regardless of original mime.
 /// `inline=1` returns the original mime so `<img>` / `<video>` / `<audio>`
 /// can render it directly; both modes set `X-Content-Type-Options: nosniff`.
-pub(super) fn session_body<S>(
+pub(super) async fn session_body<S>(
     runtime: &Arc<ProxyRuntime<S>>,
     path: &str,
     query: &str,
+    range_header: Option<&str>,
 ) -> Response<ProxyBody>
 where
     S: SessionStore + 'static,
@@ -154,25 +178,224 @@ where
         return super::plain(StatusCode::NOT_FOUND, "no body for this direction");
     }
 
-    let bytes = decode_preview_bytes(preview);
-    let (content_type, disposition) = if inline {
-        let mime = effective_mime(&session, dir.as_str())
-            .unwrap_or_else(|| "application/octet-stream".to_string());
-        (mime, format!("inline; filename=\"{id}-{dir}.bin\""))
+    let mime = effective_mime(&session, dir.as_str())
+        .unwrap_or_else(|| "application/octet-stream".to_string());
+    let filename = response_filename(&session, &mime, dir.as_str());
+    let content_type = if inline {
+        mime.clone()
     } else {
-        (
-            "application/octet-stream".to_string(),
-            format!("attachment; filename=\"{id}-{dir}.bin\""),
-        )
+        "application/octet-stream".to_string()
     };
+    let disposition = if inline {
+        format!("inline; filename=\"{filename}\"")
+    } else {
+        format!("attachment; filename=\"{filename}\"")
+    };
+
+    if dir == "resp" {
+        if let Some(stored) = runtime.media_bodies.stored(id) {
+            return stored_body_response(stored, content_type, disposition, inline, range_header)
+                .await;
+        }
+        if preview.truncated {
+            let status = runtime.media_bodies.status(id, Some(&mime));
+            let (code, message) = match status.state {
+                "capturing" => (
+                    StatusCode::TOO_EARLY,
+                    "complete response body is still being captured".to_string(),
+                ),
+                "too_large" => (
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    format!(
+                        "response body exceeds the media preview limit of {} bytes",
+                        status.max_size
+                    ),
+                ),
+                "evicted" => (
+                    StatusCode::GONE,
+                    "complete response body has been evicted from the media cache".to_string(),
+                ),
+                _ => (
+                    StatusCode::CONFLICT,
+                    "only a truncated response preview is available".to_string(),
+                ),
+            };
+            return super::plain(code, &message);
+        }
+    }
+
+    let bytes = decode_preview_bytes(preview);
+    let length = bytes.len();
 
     Response::builder()
         .status(StatusCode::OK)
         .header(CONTENT_TYPE, content_type)
         .header(CONTENT_DISPOSITION, disposition)
+        .header(CONTENT_LENGTH, length.to_string())
+        .header(CACHE_CONTROL, "no-store")
+        .header("X-Easy-Charles-Body-Source", "preview")
         .header("X-Content-Type-Options", "nosniff")
+        .header("Content-Security-Policy", "sandbox; default-src 'none'")
         .body(crate::proxy_body::fixed(bytes))
         .unwrap_or_else(|err| super::error_response(err.into()))
+}
+
+async fn stored_body_response(
+    stored: crate::media::StoredMediaBody,
+    content_type: String,
+    disposition: String,
+    inline: bool,
+    range_header: Option<&str>,
+) -> Response<ProxyBody> {
+    let range = if stored.content_encoding.is_none() {
+        match range_header.map(|value| parse_byte_range(value, stored.size)) {
+            Some(Ok(range)) => range,
+            Some(Err(())) => {
+                return Response::builder()
+                    .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                    .header(CONTENT_RANGE, format!("bytes */{}", stored.size))
+                    .body(crate::proxy_body::empty())
+                    .expect("static range response is valid");
+            }
+            None => None,
+        }
+    } else {
+        None
+    };
+
+    let (status, offset, length) = match range {
+        Some((start, end)) => (StatusCode::PARTIAL_CONTENT, start, end - start + 1),
+        None => (StatusCode::OK, 0, stored.size),
+    };
+    let body = match stream_file(stored.path, offset, length).await {
+        Ok(body) => body,
+        Err(error) => return super::error_response(error),
+    };
+
+    let mut builder = Response::builder()
+        .status(status)
+        .header(CONTENT_TYPE, content_type)
+        .header(CONTENT_DISPOSITION, disposition)
+        .header(CONTENT_LENGTH, length.to_string())
+        .header(CACHE_CONTROL, "no-store")
+        .header("X-Easy-Charles-Body-Source", "complete")
+        .header("X-Content-Type-Options", "nosniff")
+        .header("Content-Security-Policy", "sandbox; default-src 'none'");
+    if stored.content_encoding.is_none() {
+        builder = builder.header(ACCEPT_RANGES, "bytes");
+    }
+    if let Some((start, end)) = range {
+        builder = builder.header(
+            CONTENT_RANGE,
+            format!("bytes {start}-{end}/{}", stored.size),
+        );
+    }
+    if let Some(encoding) = stored.content_encoding {
+        builder = builder.header(CONTENT_ENCODING, encoding);
+    }
+    if !inline {
+        builder = builder.header("X-Download-Options", "noopen");
+    }
+    builder
+        .body(body)
+        .unwrap_or_else(|error| super::error_response(error.into()))
+}
+
+async fn stream_file(path: std::path::PathBuf, offset: usize, length: usize) -> Result<ProxyBody> {
+    let mut file = tokio::fs::File::open(path).await?;
+    if offset > 0 {
+        file.seek(std::io::SeekFrom::Start(offset as u64)).await?;
+    }
+    let (tx, rx) = tokio::sync::mpsc::channel(4);
+    tokio::spawn(async move {
+        let mut remaining = length;
+        let mut buffer = vec![0u8; 64 * 1024];
+        while remaining > 0 {
+            let read_len = remaining.min(buffer.len());
+            match file.read(&mut buffer[..read_len]).await {
+                Ok(0) => break,
+                Ok(count) => {
+                    remaining -= count;
+                    let frame = Frame::data(bytes::Bytes::copy_from_slice(&buffer[..count]));
+                    if tx.send(Ok(frame)).await.is_err() {
+                        break;
+                    }
+                }
+                Err(error) => {
+                    let _ = tx.send(Err(error)).await;
+                    break;
+                }
+            }
+        }
+    });
+    Ok(crate::proxy_body::stream(ReceiverStream::new(rx)))
+}
+
+fn parse_byte_range(value: &str, size: usize) -> std::result::Result<Option<(usize, usize)>, ()> {
+    if !value.starts_with("bytes=") || value.contains(',') || size == 0 {
+        return Err(());
+    }
+    let range = &value[6..];
+    let (start, end) = range.split_once('-').ok_or(())?;
+    if start.is_empty() {
+        let suffix = end.parse::<usize>().map_err(|_| ())?;
+        if suffix == 0 {
+            return Err(());
+        }
+        let start = size.saturating_sub(suffix.min(size));
+        return Ok(Some((start, size - 1)));
+    }
+    let start = start.parse::<usize>().map_err(|_| ())?;
+    if start >= size {
+        return Err(());
+    }
+    let end = if end.is_empty() {
+        size - 1
+    } else {
+        end.parse::<usize>().map_err(|_| ())?.min(size - 1)
+    };
+    if end < start {
+        return Err(());
+    }
+    Ok(Some((start, end)))
+}
+
+fn response_filename(session: &easy_charles_core::model::Session, mime: &str, dir: &str) -> String {
+    let candidate = session
+        .path
+        .split('?')
+        .next()
+        .and_then(|path| path.rsplit('/').next())
+        .filter(|name| !name.is_empty())
+        .unwrap_or("");
+    let sanitized = candidate
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_'))
+        .take(120)
+        .collect::<String>();
+    let extension = match mime {
+        "application/pdf" => "pdf",
+        "image/png" => "png",
+        "image/jpeg" => "jpg",
+        "image/gif" => "gif",
+        "image/webp" => "webp",
+        "image/svg+xml" => "svg",
+        "video/mp4" => "mp4",
+        "audio/mpeg" => "mp3",
+        "font/woff2" => "woff2",
+        "font/woff" => "woff",
+        _ => "bin",
+    };
+    if !sanitized.is_empty() {
+        if sanitized.contains('.') || extension == "bin" {
+            return sanitized;
+        }
+        if sanitized.eq_ignore_ascii_case(extension) {
+            return format!("response.{extension}");
+        }
+        return format!("{sanitized}.{extension}");
+    }
+    format!("{}-{dir}.{extension}", session.id)
 }
 
 /// Strip the `/__easy_charles_api/sessions/` prefix and `/body` suffix.
@@ -587,7 +810,9 @@ mod tests {
             &runtime,
             "/__easy_charles_api/sessions/abc/body",
             "dir=resp",
-        );
+            None,
+        )
+        .await;
         assert_eq!(response.status(), StatusCode::OK);
 
         let ct = response
@@ -644,7 +869,9 @@ mod tests {
             &runtime,
             "/__easy_charles_api/sessions/img1/body",
             "dir=resp&inline=1",
-        );
+            None,
+        )
+        .await;
         assert_eq!(response.status(), StatusCode::OK);
         let ct = response
             .headers()
@@ -683,7 +910,9 @@ mod tests {
             &runtime,
             "/__easy_charles_api/sessions/missing/body",
             "dir=resp",
-        );
+            None,
+        )
+        .await;
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
     }
 
@@ -701,7 +930,9 @@ mod tests {
             &runtime,
             "/__easy_charles_api/sessions/empty/body",
             "dir=resp",
-        );
+            None,
+        )
+        .await;
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
     }
 
@@ -718,7 +949,9 @@ mod tests {
             &runtime,
             "/__easy_charles_api/sessions/x/body",
             "dir=banana",
-        );
+            None,
+        )
+        .await;
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     }
 
@@ -740,10 +973,128 @@ mod tests {
             &runtime,
             "/__easy_charles_api/sessions/bin/body",
             "dir=resp",
-        );
+            None,
+        )
+        .await;
         assert_eq!(response.status(), StatusCode::OK);
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
         assert_eq!(&bytes[..], &[0xde, 0xad, 0xbe, 0xef]);
+    }
+
+    #[tokio::test]
+    async fn session_body_prefers_complete_media_cache_and_supports_range() {
+        use crate::runtime::test_helpers::{mk_session, test_runtime};
+        use http_body_util::BodyExt;
+        use std::sync::Arc;
+
+        let test = test_runtime();
+        let runtime = Arc::new(test.runtime);
+        let mut session = mk_session("full-media");
+        session.path = "/assets/photo.png".to_string();
+        session.response_headers = vec![easy_charles_core::model::Header {
+            name: "Content-Type".to_string(),
+            value: "image/png".to_string(),
+        }];
+        session.response_body_preview.size = 8;
+        session.response_body_preview.truncated = true;
+        session.response_body_preview.text = "ab".to_string();
+        runtime.store.insert(session);
+
+        let mut capture = runtime
+            .media_bodies
+            .begin_capture("full-media", "image/png", None)
+            .await
+            .unwrap();
+        capture
+            .write_chunk(&bytes::Bytes::from_static(b"abcdefgh"))
+            .await;
+        capture.finish(None).await;
+
+        let response = session_body(
+            &runtime,
+            "/__easy_charles_api/sessions/full-media/body",
+            "dir=resp&inline=1",
+            Some("bytes=2-5"),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(response.headers()[CONTENT_RANGE], "bytes 2-5/8");
+        assert_eq!(response.headers()["X-Easy-Charles-Body-Source"], "complete");
+        assert_eq!(
+            response.headers()[CONTENT_DISPOSITION],
+            "inline; filename=\"photo.png\""
+        );
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(&bytes[..], b"cdef");
+    }
+
+    #[tokio::test]
+    async fn session_body_refuses_to_render_a_truncated_media_fragment() {
+        use crate::runtime::test_helpers::{mk_session, test_runtime};
+        use std::sync::Arc;
+
+        let test = test_runtime();
+        let runtime = Arc::new(test.runtime);
+        let mut session = mk_session("partial-media");
+        session.response_headers = vec![easy_charles_core::model::Header {
+            name: "Content-Type".to_string(),
+            value: "video/mp4".to_string(),
+        }];
+        session.response_body_preview.size = 10_000;
+        session.response_body_preview.truncated = true;
+        session.response_body_preview.text = "fragment".to_string();
+        runtime.store.insert(session);
+
+        let response = session_body(
+            &runtime,
+            "/__easy_charles_api/sessions/partial-media/body",
+            "dir=resp&inline=1",
+            None,
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+    }
+
+    #[tokio::test]
+    async fn session_detail_reports_complete_media_storage() {
+        use crate::runtime::test_helpers::{mk_session, test_runtime};
+        use http_body_util::BodyExt;
+        use std::sync::Arc;
+
+        let test = test_runtime();
+        let runtime = Arc::new(test.runtime);
+        let mut session = mk_session("detail-media");
+        session.response_headers = vec![easy_charles_core::model::Header {
+            name: "Content-Type".to_string(),
+            value: "application/pdf".to_string(),
+        }];
+        session.response_body_preview.size = 4;
+        runtime.store.insert(session);
+
+        let mut capture = runtime
+            .media_bodies
+            .begin_capture("detail-media", "application/pdf", None)
+            .await
+            .unwrap();
+        capture
+            .write_chunk(&bytes::Bytes::from_static(b"%PDF"))
+            .await;
+        capture.finish(None).await;
+
+        let response = session_detail(&runtime, "detail-media");
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(value["response_body_storage"]["state"], "complete");
+        assert_eq!(value["response_body_storage"]["stored_size"], 4);
+    }
+
+    #[test]
+    fn parses_single_http_byte_ranges() {
+        assert_eq!(parse_byte_range("bytes=2-5", 8), Ok(Some((2, 5))));
+        assert_eq!(parse_byte_range("bytes=5-", 8), Ok(Some((5, 7))));
+        assert_eq!(parse_byte_range("bytes=-3", 8), Ok(Some((5, 7))));
+        assert!(parse_byte_range("bytes=9-10", 8).is_err());
+        assert!(parse_byte_range("bytes=0-1,4-5", 8).is_err());
     }
 
     #[tokio::test]

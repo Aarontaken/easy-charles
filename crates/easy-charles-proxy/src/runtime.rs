@@ -37,6 +37,7 @@ use crate::cert::CertAuthority;
 use crate::clients::{ClientRecord, ClientRegistry, RecordOutcome};
 use crate::connect::handle_connect;
 use crate::fdlimit;
+use crate::media::MediaBodyStore;
 use crate::upstream::MaybeProxyConnector;
 use crate::web;
 use crate::ProxyBody;
@@ -77,6 +78,7 @@ where
     pub(crate) clients: Arc<ClientRegistry>,
     pub(crate) events: crate::events::EventBus,
     pub(crate) throttle: Arc<RwLock<ThrottleConfig>>,
+    pub(crate) media_bodies: MediaBodyStore,
 }
 
 impl<S> Clone for ProxyRuntime<S>
@@ -93,6 +95,7 @@ where
             clients: self.clients.clone(),
             events: self.events.clone(),
             throttle: self.throttle.clone(),
+            media_bodies: self.media_bodies.clone(),
         }
     }
 }
@@ -112,6 +115,12 @@ where
         );
 
         let cert_authority = Arc::new(CertAuthority::load_or_create(&config.data_dir)?);
+        let media_bodies = MediaBodyStore::new(
+            &config.data_dir,
+            config.max_media_body_bytes,
+            config.max_media_cache_bytes,
+            config.max_sessions,
+        )?;
 
         Ok(Self {
             config,
@@ -122,6 +131,7 @@ where
             clients: Arc::new(ClientRegistry::with_local_ips(host_local_ips())),
             events: crate::events::EventBus::new(EVENT_BUS_CAPACITY),
             throttle: Arc::new(RwLock::new(ThrottleConfig::default())),
+            media_bodies,
         })
     }
 
@@ -210,7 +220,9 @@ where
     }
 
     pub fn clear_sessions(&self) -> usize {
-        self.store.clear()
+        let cleared = self.store.clear();
+        self.media_bodies.clear();
+        cleared
     }
 
     /// Insert a new session (pending or complete) and broadcast
