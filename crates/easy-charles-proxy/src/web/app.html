@@ -474,6 +474,22 @@
     }
     .json-img-eye .ic { width: 12px; height: 12px; }
     .json-img-eye:hover { color: var(--text); }
+    .json-resource-chip {
+      display: inline-flex; align-items: center; gap: 6px;
+      margin-left: 8px; padding: 1px 5px;
+      border: 1px solid var(--border); border-radius: 4px;
+      background: var(--surface); color: var(--muted);
+      font-family: var(--font-sans); font-size: 11px; line-height: 18px;
+      vertical-align: 1px;
+    }
+    .json-resource-chip b { color: var(--text); font-weight: 600; }
+    .json-resource-chip button {
+      width: 18px; height: 18px; display: inline-grid; place-items: center;
+      border: 0; background: transparent; color: var(--muted); cursor: pointer; padding: 0;
+    }
+    .json-resource-chip button:disabled { opacity: .35; cursor: not-allowed; }
+    .json-resource-chip button:not(:disabled):hover { color: var(--accent); }
+    .json-resource-chip .ic { width: 12px; height: 12px; }
     /* ====== end json tree ====== */
 
     /* ====== image preview popover ====== */
@@ -951,6 +967,20 @@
       eventStatus: "init",    // 'init' | 'open' | 'reconnecting' | 'fallback'
     };
 
+    const MAX_UI_SESSIONS = 5000;
+    const MAX_WS_LIVE_MESSAGES = 1000;
+    const MAX_WS_LIVE_BYTES = 1024 * 1024;
+    const WS_DETAIL_REFRESH_MS = 750;
+    const MAX_JSON_PARSE_CHARS = 2 * 1024 * 1024;
+    const MAX_JSON_STRING_INLINE = 240;
+    const MAX_JSON_SEARCH_VALUE_CHARS = 4096;
+    const MAX_JSON_RAW_INLINE = 200 * 1024;
+    const MAX_JSON_IMAGE_PREVIEW_URL = 64 * 1024;
+    const MAX_JSON_BASE64_IMAGE_PREVIEW_BYTES = 256 * 1024;
+    let _listRenderRaf = 0;
+    let _wsDetailRefreshTimer = 0;
+    let _wsDetailRefreshPendingSid = null;
+
     const STORAGE_KEYS = {
       alias: (ip) => `ec.alias.${ip}`,
       theme: "ec.theme",
@@ -1185,9 +1215,13 @@
     // ===== end json tree =========================================
 
     function renderJsonTree(rawText, container) {
+      if (rawText.length > MAX_JSON_PARSE_CHARS) {
+        renderLargeJsonFallback(rawText, container, `JSON 过大（${fmtBytes(rawText.length)}），已跳过树形解析以避免页面卡死。`);
+        return;
+      }
       let parsed;
       try { parsed = JSON.parse(rawText); } catch (e) {
-        container.innerHTML = `<pre class="code">${escapeHtml(rawText)}</pre><div class="muted">非 JSON：解析失败（${escapeHtml(e.message)}）</div>`;
+        renderLargeJsonFallback(rawText, container, `非 JSON：解析失败（${escapeHtml(e.message)}）`);
         return;
       }
       const nodes = buildJsonNodes(parsed, { defaultExpandDepth: 2 });
@@ -1207,7 +1241,7 @@
         </div>
         ${nodes.length > 200 ? `<div class="ec-json-banner muted">数据量较大（${nodes.filter(n => n.type !== 'object-end' && n.type !== 'array-end').length} 节点），已默认折叠超出 2 层。点击"全展开"查看全部。</div>` : ''}
         <div class="ec-json-tree" id="ec-json-tree"></div>
-        <pre class="code" id="ec-json-raw" style="display:none">${escapeHtml(JSON.stringify(parsed, null, 2))}</pre>
+        <pre class="code" id="ec-json-raw" style="display:none"></pre>
       `;
       const treeEl = container.querySelector('#ec-json-tree');
       const rawEl = container.querySelector('#ec-json-raw');
@@ -1232,9 +1266,15 @@
         const j = btn.dataset.jact;
         if (j === 'expand')   { tree.nodes.forEach(n => { if (n.type === 'object' || n.type === 'array') n.collapsed = false; }); paint(); }
         if (j === 'collapse') { tree.nodes.forEach(n => { if ((n.type === 'object' || n.type === 'array') && n.depth > 0) n.collapsed = true; }); paint(); }
-        if (j === 'copy-all') { copyText(JSON.stringify(parsed, null, 2)); showToast('已复制完整 JSON'); }
+        if (j === 'copy-all') { copyText(rawText); showToast('已复制 JSON preview'); }
         if (j === 'view-tree') { treeEl.style.display=''; rawEl.style.display='none'; container.querySelector('[data-jact="view-tree"]').setAttribute('aria-pressed','true'); container.querySelector('[data-jact="view-raw"]').setAttribute('aria-pressed','false'); }
-        if (j === 'view-raw')  { treeEl.style.display='none'; rawEl.style.display=''; container.querySelector('[data-jact="view-tree"]').setAttribute('aria-pressed','false'); container.querySelector('[data-jact="view-raw"]').setAttribute('aria-pressed','true'); }
+        if (j === 'view-raw')  {
+          if (!rawEl.dataset.rendered) {
+            rawEl.innerHTML = escapeHtml(truncateMiddle(rawText, MAX_JSON_RAW_INLINE));
+            rawEl.dataset.rendered = 'true';
+          }
+          treeEl.style.display='none'; rawEl.style.display=''; container.querySelector('[data-jact="view-tree"]').setAttribute('aria-pressed','false'); container.querySelector('[data-jact="view-raw"]').setAttribute('aria-pressed','true');
+        }
       });
 
       search.addEventListener('input', (e) => {
@@ -1248,6 +1288,13 @@
       });
 
       treeEl.addEventListener('click', (e) => {
+        const resourceBtn = e.target.closest('[data-json-resource-act]');
+        if (resourceBtn) {
+          e.stopPropagation();
+          const node = tree.nodes.find(n => n.path === resourceBtn.dataset.jsonResourcePath);
+          if (node) handleJsonImageResourceAction(resourceBtn.dataset.jsonResourceAct, node, resourceBtn);
+          return;
+        }
         const toggle = e.target.closest('[data-toggle-path]');
         if (toggle) {
           const p = toggle.dataset.togglePath;
@@ -1300,10 +1347,72 @@
       });
     }
 
+    function handleJsonImageResourceAction(act, node, btn) {
+      const info = imagePayloadInfo(node.value);
+      if (!info) return;
+      if (act === 'copy') {
+        copyText(String(node.value ?? ''));
+        showToast('已复制图片字段');
+        return;
+      }
+      if (act === 'preview') {
+        if (info.bytes > MAX_JSON_BASE64_IMAGE_PREVIEW_BYTES) {
+          showToast(`图片较大，请下载查看 (${fmtBytes(info.bytes)})`);
+          return;
+        }
+        const url = URL.createObjectURL(new Blob([base64ToBytes(info.base64)], { type: info.mime }));
+        showImagePreview(url, btn.getBoundingClientRect(), `${info.mime} · ${fmtBytes(info.bytes)}`);
+        return;
+      }
+      if (act === 'download') {
+        const blob = new Blob([base64ToBytes(info.base64)], { type: info.mime });
+        const url = URL.createObjectURL(blob);
+        const ext = extensionForMime(info.mime);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `json-image-${Date.now()}.${ext}`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        showToast('已下载图片');
+      }
+    }
+
+    function extensionForMime(mime) {
+      const map = {
+        'image/jpeg': 'jpg',
+        'image/png': 'png',
+        'image/gif': 'gif',
+        'image/webp': 'webp',
+        'image/svg+xml': 'svg',
+        'image/bmp': 'bmp',
+        'image/x-icon': 'ico',
+      };
+      return map[mime] || 'img';
+    }
+
+    function renderLargeJsonFallback(rawText, container, message) {
+      container.innerHTML = `
+        <div class="ec-json-banner muted">${message}</div>
+        <div class="ec-json-toolbar">
+          <button class="ec-btn" data-jact="copy-all"><svg class="ic"><use href="#ic-clipboard"/></svg> 复制 JSON preview</button>
+        </div>
+        <pre class="code">${escapeHtml(truncateMiddle(rawText, MAX_JSON_RAW_INLINE))}</pre>
+      `;
+      container.querySelector('[data-jact="copy-all"]')?.addEventListener('click', () => {
+        copyText(rawText);
+        showToast('已复制 JSON preview');
+      });
+    }
+
     function nodeMatches(n, q) {
       if (n.type === 'object-end' || n.type === 'array-end') return false;
       if (String(n.key ?? '').toLowerCase().includes(q)) return true;
-      if (n.value !== undefined && String(n.value).toLowerCase().includes(q)) return true;
+      if (n.value !== undefined) {
+        const value = String(n.value);
+        if (value.length <= MAX_JSON_SEARCH_VALUE_CHARS && value.toLowerCase().includes(q)) return true;
+      }
       return false;
     }
 
@@ -1312,8 +1421,90 @@
       if (typeof value !== 'string') return null;
       const trimmed = value.trim();
       if (!trimmed) return null;
+      if (trimmed.startsWith('data:image/') && trimmed.length > MAX_JSON_IMAGE_PREVIEW_URL) return null;
       const m = trimmed.match(IMAGE_URL_RE);
       return m ? (m[1] || m[2]) : null;
+    }
+
+    function looksLikeBase64Image(value) {
+      return !!imagePayloadInfo(value);
+    }
+
+    function normalizeBase64(value) {
+      return String(value ?? '').replace(/\s+/g, '');
+    }
+
+    function estimateBase64Bytes(base64) {
+      const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0;
+      return Math.max(0, Math.floor(base64.length * 3 / 4) - padding);
+    }
+
+    function mimeFromBase64Signature(base64) {
+      if (base64.startsWith('iVBORw0KGgo')) return 'image/png';
+      if (base64.startsWith('/9j/')) return 'image/jpeg';
+      if (base64.startsWith('R0lGOD')) return 'image/gif';
+      if (base64.startsWith('UklGR')) return 'image/webp';
+      if (base64.startsWith('Qk')) return 'image/bmp';
+      if (base64.startsWith('AAABAA')) return 'image/x-icon';
+      if (base64.startsWith('PHN2Zy') || base64.startsWith('PD94bWwg')) return 'image/svg+xml';
+      return null;
+    }
+
+    function imagePayloadInfo(value) {
+      if (typeof value !== 'string') return null;
+      const trimmed = value.trim();
+      const data = trimmed.match(/^data:(image\/[a-z+.-]+);base64,([\s\S]+)$/i);
+      if (data) {
+        const base64 = normalizeBase64(data[2]);
+        if (!base64 || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) return null;
+        return { mime: data[1].toLowerCase(), base64, bytes: estimateBase64Bytes(base64), source: 'data-url' };
+      }
+      const base64 = normalizeBase64(trimmed);
+      if (base64.length < 64 || base64.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) return null;
+      const mime = mimeFromBase64Signature(base64);
+      if (!mime) return null;
+      return { mime, base64, bytes: estimateBase64Bytes(base64), source: 'base64' };
+    }
+
+    function base64ToBytes(base64) {
+      const bin = atob(base64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return bytes;
+    }
+
+    function truncateMiddle(value, maxLen) {
+      const text = String(value ?? '');
+      if (text.length <= maxLen) return text;
+      const head = Math.max(1, Math.floor(maxLen * 0.6));
+      const tail = Math.max(1, maxLen - head);
+      return `${text.slice(0, head)}\n... omitted ${text.length - maxLen} chars ...\n${text.slice(text.length - tail)}`;
+    }
+
+    function renderJsonStringValue(n) {
+      const text = String(n.value ?? '');
+      const isLong = text.length > MAX_JSON_STRING_INLINE;
+      const info = imagePayloadInfo(text);
+      const display = isLong ? truncateMiddle(text, MAX_JSON_STRING_INLINE) : text;
+      const suffix = isLong
+        ? ` <span class="muted">(${escapeHtml(fmtBytes(text.length))}${info ? ', image payload' : ''})</span>`
+        : '';
+      const resource = info ? renderJsonImageResourceChip(n.path, info) : '';
+      return `<span class="json-string">${escapeHtml(JSON.stringify(display))}</span>${suffix}${resource}`;
+    }
+
+    function renderJsonImageResourceChip(path, info) {
+      const canPreview = info.bytes <= MAX_JSON_BASE64_IMAGE_PREVIEW_BYTES;
+      const title = canPreview
+        ? '预览图片'
+        : `图片较大，超过 ${fmtBytes(MAX_JSON_BASE64_IMAGE_PREVIEW_BYTES)}，请下载查看`;
+      return `<span class="json-resource-chip" title="${escapeHtml(info.mime)} · ${escapeHtml(fmtBytes(info.bytes))}">
+        <b>${escapeHtml(info.mime.replace(/^image\//, '').toUpperCase())}</b>
+        <span>${escapeHtml(fmtBytes(info.bytes))}</span>
+        <button data-json-resource-act="preview" data-json-resource-path="${escapeHtml(path)}" title="${escapeHtml(title)}" ${canPreview ? '' : 'disabled'}><svg class="ic"><use href="#ic-eye"/></svg></button>
+        <button data-json-resource-act="download" data-json-resource-path="${escapeHtml(path)}" title="下载图片"><svg class="ic"><use href="#ic-download"/></svg></button>
+        <button data-json-resource-act="copy" data-json-resource-path="${escapeHtml(path)}" title="复制原始值"><svg class="ic"><use href="#ic-clipboard"/></svg></button>
+      </span>`;
     }
 
     function renderJsonNodeRow(n, matched) {
@@ -1330,12 +1521,12 @@
       }
       if (n.type === 'object-end') return `<div class="json-row"><span class="indent">${indent}</span>}</div>`;
       if (n.type === 'array-end')  return `<div class="json-row"><span class="indent">${indent}</span>]</div>`;
-      const valHtml = n.type === 'string' ? `<span class="json-string">${escapeHtml(JSON.stringify(n.value))}</span>`
+      const valHtml = n.type === 'string' ? renderJsonStringValue(n)
                     : n.type === 'number' ? `<span class="json-number">${escapeHtml(String(n.value))}</span>`
                     : n.type === 'bool'   ? `<span class="json-bool">${escapeHtml(String(n.value))}</span>`
                     :                       `<span class="json-null">null</span>`;
       const keyPart = n.key != null ? `<span class="json-key">"${escapeHtml(String(n.key))}"</span>: ` : '';
-      const imgUrl = n.type === 'string' ? imageUrlOf(n.value) : null;
+      const imgUrl = n.type === 'string' && !imagePayloadInfo(n.value) ? imageUrlOf(n.value) : null;
       const eyeBtn = imgUrl
         ? `<button class="json-img-eye" data-img-url="${escapeHtml(imgUrl)}" title="预览图片"><svg class="ic"><use href="#ic-eye"/></svg></button>`
         : '';
@@ -1352,14 +1543,19 @@
     let _imgShowTimer = 0;
     let _imgHideTimer = 0;
 
-    function showImagePreview(url, anchorRect) {
+    function showImagePreview(url, anchorRect, label) {
+      if (IMG_PREVIEW._objectUrl) {
+        URL.revokeObjectURL(IMG_PREVIEW._objectUrl);
+        IMG_PREVIEW._objectUrl = null;
+      }
       const safeUrl = String(url);
+      const displayUrl = label || (safeUrl.startsWith('data:') || safeUrl.startsWith('blob:') ? '内嵌图片资源' : safeUrl);
       IMG_PREVIEW.innerHTML = `
         <div class="ec-img-frame">
           <img src="${escapeHtml(safeUrl)}" alt="preview" referrerpolicy="no-referrer" loading="lazy">
         </div>
         <div class="ec-img-meta">
-          <span class="ec-img-url" title="${escapeHtml(safeUrl)}">${escapeHtml(safeUrl)}</span>
+          <span class="ec-img-url" title="${escapeHtml(displayUrl)}">${escapeHtml(displayUrl)}</span>
           <span class="ec-img-actions">
             <button class="ec-btn" data-act="img-copy" title="复制 URL"><svg class="ic"><use href="#ic-clipboard"/></svg></button>
             <a class="ec-btn" href="${escapeHtml(safeUrl)}" target="_blank" rel="noopener noreferrer" title="新窗口打开"><svg class="ic"><use href="#ic-external-link"/></svg></a>
@@ -1381,6 +1577,7 @@
         reflow();
       }, { once: true });
       IMG_PREVIEW._url = safeUrl;
+      if (safeUrl.startsWith('blob:')) IMG_PREVIEW._objectUrl = safeUrl;
       IMG_PREVIEW.style.left = `${Math.max(8, anchorRect.left)}px`;
       IMG_PREVIEW.style.top = `${anchorRect.bottom + 4}px`;
       IMG_PREVIEW.dataset.open = 'true';
@@ -1390,6 +1587,10 @@
     function hideImagePreview() {
       IMG_PREVIEW.dataset.open = 'false';
       IMG_PREVIEW._url = null;
+      if (IMG_PREVIEW._objectUrl) {
+        URL.revokeObjectURL(IMG_PREVIEW._objectUrl);
+        IMG_PREVIEW._objectUrl = null;
+      }
     }
 
     // ===== media preview (task 14) ===============================
@@ -1436,7 +1637,7 @@
       if (ct === 'application/pdf') {
         return `${truncBanner}<embed src="${url}" type="application/pdf" style="width:100%; height:600px"><div class="ec-preview-actions">${dl}${newWin}</div>`;
       }
-      return `<div class="muted">该响应类型暂不支持预览（${escapeHtml(ct)}）</div>`;
+      return `<div class="muted">该响应类型暂不支持媒体预览（${escapeHtml(ct || 'unknown')}）</div>`;
     }
 
     function attachPreviewListeners() {
@@ -2000,6 +2201,14 @@
       };
     }
 
+    function scheduleApplyFilterAndRender() {
+      if (_listRenderRaf) return;
+      _listRenderRaf = requestAnimationFrame(() => {
+        _listRenderRaf = 0;
+        applyFilterAndRender();
+      });
+    }
+
     function handleRowAction(act, row, btn) {
       const id = row.dataset.id;
       const host = row.dataset.host;
@@ -2302,7 +2511,7 @@
           <button data-tab="headers"  aria-selected="${state.activeTab === 'headers'}"  type="button">Headers</button>
           <button data-tab="reqbody"  aria-selected="${state.activeTab === 'reqbody'}"  type="button">请求 Body</button>
           <button data-tab="respbody" aria-selected="${state.activeTab === 'respbody'}" type="button">响应 Body</button>
-          ${shouldShowPreviewTab(session) ? `<button data-tab="preview" aria-selected="${state.activeTab === 'preview'}" type="button">预览</button>` : ''}
+          ${shouldShowPreviewTab(session) ? `<button data-tab="preview" aria-selected="${state.activeTab === 'preview'}" type="button">媒体</button>` : ''}
           <button data-tab="timing"   aria-selected="${state.activeTab === 'timing'}"   type="button">耗时</button>
         </div>
         <div class="tab-body" id="tab-body"></div>
@@ -2373,6 +2582,34 @@
         .then(function(r) { return r.json(); })
         .then(function(s) { renderWsMessages(s); })
         .catch(function() {});
+    }
+
+    function scheduleWsTimelineRefresh(sid) {
+      _wsDetailRefreshPendingSid = sid;
+      if (_wsDetailRefreshTimer) return;
+      _wsDetailRefreshTimer = setTimeout(function() {
+        var nextSid = _wsDetailRefreshPendingSid;
+        _wsDetailRefreshTimer = 0;
+        _wsDetailRefreshPendingSid = null;
+        if (nextSid && state.selectedId === nextSid) renderWsTimelineFor(nextSid);
+      }, WS_DETAIL_REFRESH_MS);
+    }
+
+    function appendWsLiveMessage(sid, msg) {
+      if (!state._wsBuffers) state._wsBuffers = {};
+      var buf = state._wsBuffers[sid];
+      if (!buf) buf = state._wsBuffers[sid] = [];
+      buf.push(msg);
+
+      var total = 0;
+      var keepFrom = buf.length;
+      for (var i = buf.length - 1; i >= 0; i--) {
+        total += Number(buf[i].payload_size || 0);
+        if ((buf.length - i) > MAX_WS_LIVE_MESSAGES || total > MAX_WS_LIVE_BYTES) break;
+        keepFrom = i;
+      }
+      if (keepFrom === buf.length && buf.length > 0) keepFrom = buf.length - 1;
+      if (keepFrom > 0) buf.splice(0, keepFrom);
     }
 
     function renderWsPanel(session) {
@@ -2826,6 +3063,7 @@
       if (parsed.mime.length) {
         const raw = parsed.mime[0].toLowerCase();
         const prefixes = MIME_ALIAS[raw] || [raw];
+        const ct = (s.response_content_type || '').toLowerCase();
         if (!prefixes.some(p => ct.startsWith(p))) return false;
       }
       if (parsed.device.length) {
@@ -2941,9 +3179,9 @@
           if (!matchesServerFilter(s)) return;
           if (state.sessions.some(existing => existing.id === s.id)) return;
           state.sessions.unshift(s);
-          if (state.sessions.length > 5000) state.sessions.length = 5000;
+          if (state.sessions.length > MAX_UI_SESSIONS) state.sessions.length = MAX_UI_SESSIONS;
           state.lastSessionsAt = Date.now();
-          applyFilterAndRender();
+          scheduleApplyFilterAndRender();
           updatePollStatus();
         } catch (err) {
           console.warn('session-created parse failed', err);
@@ -2963,10 +3201,10 @@
             if (state.paused) return;
             if (!matchesServerFilter(s)) return;
             state.sessions.unshift(s);
-            if (state.sessions.length > 5000) state.sessions.length = 5000;
+            if (state.sessions.length > MAX_UI_SESSIONS) state.sessions.length = MAX_UI_SESSIONS;
           }
           state.lastSessionsAt = Date.now();
-          applyFilterAndRender();
+          scheduleApplyFilterAndRender();
           updatePollStatus();
           // If the user has this session open in the detail pane, reload
           // it so they see the completed response instead of the pending stub.
@@ -3027,10 +3265,8 @@
           const payload = JSON.parse(ev.data);
           const sid = payload.session_id;
           const msg = payload.message;
-          if (!state._wsBuffers) state._wsBuffers = {};
-          if (!state._wsBuffers[sid]) state._wsBuffers[sid] = [];
-          state._wsBuffers[sid].push(msg);
-          if (state.selectedId === sid) renderWsTimelineFor(sid);
+          appendWsLiveMessage(sid, msg);
+          if (state.selectedId === sid) scheduleWsTimelineRefresh(sid);
         } catch (err) { console.warn('ws-message parse failed', err); }
       });
       es.addEventListener('ws-connection-closed', (ev) => {

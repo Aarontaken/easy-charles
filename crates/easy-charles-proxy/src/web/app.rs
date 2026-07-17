@@ -61,8 +61,12 @@ mod tests {
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
         let html = std::str::from_utf8(&bytes).unwrap();
         assert!(
-            html.contains("escapeHtml(JSON.stringify(n.value))"),
+            html.contains("renderJsonStringValue(n)"),
             "JSON tree strings should expose escaped characters such as newline as \\n"
+        );
+        assert!(
+            html.contains("escapeHtml(JSON.stringify(display))"),
+            "JSON tree string renderer should preserve JSON literal escaping"
         );
     }
 
