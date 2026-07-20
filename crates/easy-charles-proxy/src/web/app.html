@@ -1266,13 +1266,13 @@
       function walk(node, key, depth, parentPath) {
         const path = computeJsonPath(parentPath, key);
         if (Array.isArray(node)) {
-          const n = { type: 'array', key, depth, path, childrenCount: node.length, collapsed: depth >= opts.defaultExpandDepth };
+          const n = { type: 'array', key, depth, path, value: node, childrenCount: node.length, collapsed: depth >= opts.defaultExpandDepth };
           nodes.push(n);
           for (let i = 0; i < node.length; i++) walk(node[i], i, depth + 1, path);
           nodes.push({ type: 'array-end', depth, path });
         } else if (node !== null && typeof node === 'object') {
           const keys = Object.keys(node);
-          const n = { type: 'object', key, depth, path, childrenCount: keys.length, collapsed: depth >= opts.defaultExpandDepth };
+          const n = { type: 'object', key, depth, path, value: node, childrenCount: keys.length, collapsed: depth >= opts.defaultExpandDepth };
           nodes.push(n);
           for (const k of keys) walk(node[k], k, depth + 1, path);
           nodes.push({ type: 'object-end', depth, path });
@@ -1312,6 +1312,13 @@
         }
       }
       return out;
+    }
+
+    function jsonNodeCopyText(node) {
+      if (node.type === 'object' || node.type === 'array') {
+        return JSON.stringify(node.value, null, 2);
+      }
+      return node.type === 'string' ? node.value : String(node.value);
     }
     // ===== end json tree =========================================
 
@@ -1416,10 +1423,7 @@
           const p = copy.dataset.copyPath;
           const node = tree.nodes.find(n => n.path === p);
           if (node) {
-            const text = node.type === 'string' ? node.value
-                       : node.type === 'object' || node.type === 'array' ? '(complex)'
-                       : String(node.value);
-            copyText(text);
+            copyText(jsonNodeCopyText(node));
             showToast(`已复制 ${p || '(根)'}`);
           }
         }
@@ -1618,7 +1622,7 @@
           ? `<span class="muted">{${n.childrenCount} keys}</span>`
           : `<span class="muted">[${n.childrenCount} items]</span>`;
         const keyPart = n.key != null ? `<span class="json-key">"${escapeHtml(String(n.key))}"</span>: ` : '';
-        return `<div class="json-row ${cls}"><span class="indent">${indent}</span><button class="json-toggle" data-toggle-path="${escapeHtml(n.path)}"><svg class="ic"><use href="#${tri}"/></svg></button>${keyPart}${n.collapsed ? summary : open}<button class="json-copy" data-copy-path="${escapeHtml(n.path)}" title="复制路径"><svg class="ic"><use href="#ic-clipboard"/></svg></button></div>`;
+        return `<div class="json-row ${cls}"><span class="indent">${indent}</span><button class="json-toggle" data-toggle-path="${escapeHtml(n.path)}"><svg class="ic"><use href="#${tri}"/></svg></button>${keyPart}${n.collapsed ? summary : open}<button class="json-copy" data-copy-path="${escapeHtml(n.path)}" title="复制值"><svg class="ic"><use href="#ic-clipboard"/></svg></button></div>`;
       }
       if (n.type === 'object-end') return `<div class="json-row"><span class="indent">${indent}</span>}</div>`;
       if (n.type === 'array-end')  return `<div class="json-row"><span class="indent">${indent}</span>]</div>`;
