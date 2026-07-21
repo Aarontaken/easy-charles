@@ -1,5 +1,7 @@
 # easy-charles
 
+[English](README.md) | [简体中文](README.zh-CN.md)
+
 An Android-first HTTP debugging proxy inspired by Charles, rebuilt around a small Rust core.
 
 ## Install
