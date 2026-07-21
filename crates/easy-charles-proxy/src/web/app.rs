@@ -115,4 +115,23 @@ mod tests {
         assert!(html.contains("openMockStudio(session)"));
         assert!(html.contains("/__easy_charles_api/mocks"));
     }
+
+    #[tokio::test]
+    async fn render_anchors_selected_rows_using_real_layout_geometry() {
+        let response = render("127.0.0.1:8888".parse().unwrap());
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        let html = std::str::from_utf8(&bytes).unwrap();
+        assert!(
+            html.contains("overflow-anchor: none"),
+            "browser scroll anchoring must not fight the selected-row anchor"
+        );
+        assert!(
+            html.contains("function selectedRowViewportTop(selectedId)"),
+            "selected-row anchoring should use rendered DOM geometry"
+        );
+        assert!(
+            html.contains("nextSelectedViewportTop - prevSelectedViewportTop"),
+            "incoming sessions should preserve the selected row's viewport position"
+        );
+    }
 }

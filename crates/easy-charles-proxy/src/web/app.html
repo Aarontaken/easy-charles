@@ -54,6 +54,7 @@
       --ec-btn-h: 28px;
       --ec-btn-radius: 6px;
       --ec-btn-pad: 10px;
+      --ec-table-row-h: 28px;
 
       --ec-shadow-pop: 0 4px 12px rgba(15,23,42,0.10);
     }
@@ -192,7 +193,11 @@
     .main.no-selection .detail-pane,
     .main.no-selection .splitter { opacity: 0; pointer-events: none; overflow: hidden; }
 
-    .table-pane { background: var(--surface); overflow: auto; }
+    .table-pane {
+      background: var(--surface); overflow: auto;
+      /* Selection anchoring below is based on the actual row geometry. */
+      overflow-anchor: none;
+    }
     .table-row, .table-head {
       display: grid;
       grid-template-columns: 20px 64px 50px 40px 1fr 64px 110px 50px 56px;
@@ -220,7 +225,10 @@
       font-size: 10px; opacity: 0.7;
       transform: translateY(-0.5px);
     }
-    .table-row { padding-top: 5px; padding-bottom: 5px; border-bottom: 1px solid var(--border-soft); cursor: pointer; }
+    .table-row {
+      height: var(--ec-table-row-h); padding-top: 0; padding-bottom: 0;
+      border-bottom: 1px solid var(--border-soft); cursor: pointer;
+    }
     .table-row:hover { background: var(--surface-2); }
     .table-row[aria-selected="true"] { background: var(--row-active); box-shadow: inset 3px 0 0 var(--row-active-bar); }
     .table-row.is-mocked { background: linear-gradient(90deg, rgba(232,93,4,.09), transparent 38%); }
@@ -2604,7 +2612,7 @@
     }
 
     // ===== virtual scroll (task 21) ==============================
-    const ROW_H = 28;
+    const ROW_H = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ec-table-row-h')) || 28;
     const BUFFER = 20;
     let _vsState = { startIdx: 0, endIdx: 0, totalRows: 0 };
     let _scrollRaf = 0;
@@ -4504,11 +4512,19 @@
     });
 
     const _origRender = applyFilterAndRender;
+    function selectedRowViewportTop(selectedId) {
+      if (!selectedId) return null;
+      const row = els.tableBody.querySelector('.table-row[aria-selected="true"]');
+      if (!row || row.dataset.id !== selectedId) return null;
+      return row.getBoundingClientRect().top - els.tablePane.getBoundingClientRect().top;
+    }
+
     applyFilterAndRender = function() {
       const prevFiltered = state._lastFiltered ?? [];
       const prevCount = state._lastFiltered?.length ?? 0;
       const selectedId = state.selectedId;
       const prevSelectedIdx = selectedId ? prevFiltered.findIndex(s => s.id === selectedId) : -1;
+      const prevSelectedViewportTop = selectedRowViewportTop(selectedId);
       const prevSelectedViewportOffset = prevSelectedIdx >= 0
         ? (prevSelectedIdx * ROW_H - els.tablePane.scrollTop)
         : null;
@@ -4520,11 +4536,20 @@
       const shouldAutoFollowLatest = getState().follow && !userScrolledAway && !hasPinnedSelection;
 
       if (hasPinnedSelection && prevSelectedViewportOffset != null) {
-        const nextSelectedIdx = nextFiltered.findIndex(s => s.id === selectedId);
-        if (nextSelectedIdx >= 0) {
-          const maxScrollTop = Math.max(0, els.tablePane.scrollHeight - els.tablePane.clientHeight);
-          const desiredScrollTop = nextSelectedIdx * ROW_H - prevSelectedViewportOffset;
-          els.tablePane.scrollTop = Math.max(0, Math.min(maxScrollTop, desiredScrollTop));
+        const nextSelectedViewportTop = selectedRowViewportTop(selectedId);
+        if (prevSelectedViewportTop != null && nextSelectedViewportTop != null) {
+          // Use real layout coordinates so borders, controls, font metrics, or
+          // future row styling cannot accumulate a sub-pixel/index-height drift.
+          els.tablePane.scrollTop += nextSelectedViewportTop - prevSelectedViewportTop;
+        } else {
+          // The selected row can be outside the virtual-scroll buffer. Keep the
+          // fixed-height index fallback for that off-screen case.
+          const nextSelectedIdx = nextFiltered.findIndex(s => s.id === selectedId);
+          if (nextSelectedIdx >= 0) {
+            const maxScrollTop = Math.max(0, els.tablePane.scrollHeight - els.tablePane.clientHeight);
+            const desiredScrollTop = nextSelectedIdx * ROW_H - prevSelectedViewportOffset;
+            els.tablePane.scrollTop = Math.max(0, Math.min(maxScrollTop, desiredScrollTop));
+          }
         }
       }
 
