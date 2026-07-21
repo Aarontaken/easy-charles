@@ -46,6 +46,10 @@ pub struct RunArgs {
         value_parser = parse_byte_size
     )]
     pub max_media_cache_bytes: usize,
+    /// Load static mock response rules from a JSON file. The first matching
+    /// enabled rule wins; unmatched requests continue to the real upstream.
+    #[arg(long = "mock-file", value_name = "PATH")]
+    pub mock_file: Option<PathBuf>,
     /// Atomically write a JSON readiness payload to PATH once bound.
     #[arg(long, value_name = "PATH")]
     pub ready_file: Option<PathBuf>,

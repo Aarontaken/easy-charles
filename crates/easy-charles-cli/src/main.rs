@@ -7,7 +7,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, Context, Result};
 use clap::Parser;
 use easy_charles_core::config::{ClientMatcher, ProxyConfig, UpstreamProxyConfig};
 use easy_charles_core::model::{Session, SessionSummary};
@@ -91,6 +91,7 @@ async fn main() -> std::process::ExitCode {
         run_args.max_body_bytes,
         run_args.max_media_body_bytes,
         run_args.max_media_cache_bytes,
+        run_args.mock_file,
         run_args.ready_file,
     )
     .await
@@ -114,6 +115,7 @@ async fn start_command(
     max_body_bytes: usize,
     max_media_body_bytes: usize,
     max_media_cache_bytes: usize,
+    mock_file: Option<PathBuf>,
     ready_file: Option<PathBuf>,
 ) -> Result<()> {
     let upstream_proxy = upstream_proxy
@@ -133,6 +135,18 @@ async fn start_command(
         client_allowlist
     };
 
+    let mocks = match mock_file.as_ref() {
+        Some(path) => {
+            let json = fs::read_to_string(path)
+                .with_context(|| format!("failed to read mock file {}", path.display()))?;
+            easy_charles_core::mock::MockConfig::from_json_str(&json)
+                .map_err(|error| anyhow!(error))
+                .with_context(|| format!("failed to load mock file {}", path.display()))?
+        }
+        None => easy_charles_core::mock::MockConfig::default(),
+    };
+    let enabled_mock_count = mocks.rules.iter().filter(|rule| rule.enabled).count();
+
     let config = ProxyConfig {
         listen_addr: listen.clone(),
         max_body_bytes,
@@ -141,6 +155,7 @@ async fn start_command(
         max_sessions,
         upstream_proxy: upstream_proxy.clone(),
         client_allowlist: client_allowlist.clone(),
+        mocks,
         ..ProxyConfig::default()
     };
     let configured_max_sessions = config.max_sessions;
@@ -162,6 +177,13 @@ async fn start_command(
     println!("ec · phone capture on {listen}");
     if let Some(upstream) = &upstream_proxy {
         println!("upstream proxy: {}", upstream.addr());
+    }
+    if let Some(path) = &mock_file {
+        println!(
+            "mock rules: {} enabled from {}",
+            enabled_mock_count,
+            path.display()
+        );
     }
     println!(
         "capture memory: max sessions {}, body preview {}",

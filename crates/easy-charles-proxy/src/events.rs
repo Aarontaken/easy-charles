@@ -53,7 +53,9 @@ pub enum ProxyEvent {
     },
     /// A WebSocket connection has closed; no more messages will arrive
     /// for this session.
-    WsConnectionClosed { session_id: String },
+    WsConnectionClosed {
+        session_id: String,
+    },
 }
 
 /// Multi-producer, multi-consumer broadcast bus. Lossy by design:
@@ -113,6 +115,8 @@ mod tests {
             client_addr: "127.0.0.1:1".into(),
             response_content_type: None,
             response_body_size: Some(0),
+            mock_rule_id: None,
+            mock_rule_name: None,
         }
     }
 

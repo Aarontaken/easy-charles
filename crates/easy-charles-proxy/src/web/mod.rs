@@ -43,7 +43,9 @@ pub(crate) fn is_local_path(path: &str) -> bool {
             | "/__easy_charles_api/qr"
             | "/__easy_charles_api/status"
             | "/__easy_charles_api/throttle"
+            | "/__easy_charles_api/mocks"
     ) || path.starts_with("/__easy_charles_api/sessions/")
+        || path.starts_with("/__easy_charles_api/mocks/")
         || path.starts_with("/.well-known/")
 }
 
@@ -96,6 +98,28 @@ where
             let body_bytes = request.into_body().collect().await?.to_bytes();
             let body_str = std::str::from_utf8(&body_bytes).unwrap_or("");
             api::throttle_put(runtime, body_str)
+        }
+        (Method::GET, "/__easy_charles_api/mocks") => api::mocks_list(runtime),
+        (Method::POST, "/__easy_charles_api/mocks") => {
+            let body_bytes = request.into_body().collect().await?.to_bytes();
+            api::mocks_create(runtime, std::str::from_utf8(&body_bytes).unwrap_or(""))
+        }
+        (Method::POST, "/__easy_charles_api/mocks/reorder") => {
+            let body_bytes = request.into_body().collect().await?.to_bytes();
+            api::mocks_reorder(runtime, std::str::from_utf8(&body_bytes).unwrap_or(""))
+        }
+        (Method::PUT, _) if path.starts_with("/__easy_charles_api/mocks/") => {
+            let id = path.trim_start_matches("/__easy_charles_api/mocks/");
+            let body_bytes = request.into_body().collect().await?.to_bytes();
+            api::mocks_update(
+                runtime,
+                id,
+                std::str::from_utf8(&body_bytes).unwrap_or(""),
+            )
+        }
+        (Method::DELETE, _) if path.starts_with("/__easy_charles_api/mocks/") => {
+            let id = path.trim_start_matches("/__easy_charles_api/mocks/");
+            api::mocks_delete(runtime, id)
         }
         (Method::GET, _)
             if path.starts_with("/__easy_charles_api/sessions/") && path.ends_with("/body") =>
@@ -223,6 +247,13 @@ mod tests {
     #[test]
     fn events_endpoint_is_local() {
         assert!(is_local_path("/__easy_charles_api/events"));
+    }
+
+    #[test]
+    fn mock_crud_endpoints_are_local() {
+        assert!(is_local_path("/__easy_charles_api/mocks"));
+        assert!(is_local_path("/__easy_charles_api/mocks/reorder"));
+        assert!(is_local_path("/__easy_charles_api/mocks/rule-id"));
     }
 
     #[tokio::test]

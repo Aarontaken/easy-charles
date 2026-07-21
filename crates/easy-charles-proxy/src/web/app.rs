@@ -104,4 +104,15 @@ mod tests {
             "expected no-store, got: {cache_control}"
         );
     }
+
+    #[tokio::test]
+    async fn render_includes_mock_studio_and_session_shortcut() {
+        let response = render("127.0.0.1:8888".parse().unwrap());
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        let html = std::str::from_utf8(&bytes).unwrap();
+        assert!(html.contains(r#"id="mock-drawer""#));
+        assert!(html.contains(r#"id="mock-rules-btn""#));
+        assert!(html.contains("openMockStudio(session)"));
+        assert!(html.contains("/__easy_charles_api/mocks"));
+    }
 }

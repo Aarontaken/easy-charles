@@ -514,8 +514,116 @@ where
         "qr_url": qr_url,
         "allowlist": runtime.client_allowlist_summary(),
         "loopback_only": runtime.is_loopback_only(),
+        "mock_rule_count": runtime.mock_rule_count(),
     }))?;
     super::response(StatusCode::OK, "application/json; charset=utf-8", body)
+}
+
+pub(super) fn mocks_list<S>(runtime: &Arc<ProxyRuntime<S>>) -> Result<Response<ProxyBody>>
+where
+    S: SessionStore + 'static,
+{
+    let config = runtime.mock_rules();
+    let active_count = config.rules.iter().filter(|rule| rule.enabled).count();
+    let body = serde_json::to_string_pretty(&json!({
+        "rules": config.rules,
+        "active_count": active_count,
+    }))?;
+    super::response(StatusCode::OK, "application/json; charset=utf-8", body)
+}
+
+pub(super) fn mocks_create<S>(
+    runtime: &Arc<ProxyRuntime<S>>,
+    body: &str,
+) -> Result<Response<ProxyBody>>
+where
+    S: SessionStore + 'static,
+{
+    let rule = match parse_mock_rule(body) {
+        Ok(rule) => rule,
+        Err(error) => return Ok(super::plain(StatusCode::BAD_REQUEST, &error)),
+    };
+    let created = runtime.create_mock_rule(rule)?;
+    let body = serde_json::to_string_pretty(&created)?;
+    super::response(StatusCode::CREATED, "application/json; charset=utf-8", body)
+}
+
+pub(super) fn mocks_update<S>(
+    runtime: &Arc<ProxyRuntime<S>>,
+    id: &str,
+    body: &str,
+) -> Result<Response<ProxyBody>>
+where
+    S: SessionStore + 'static,
+{
+    if id.is_empty() || id == "reorder" {
+        return Ok(super::plain(
+            StatusCode::BAD_REQUEST,
+            "missing mock rule id",
+        ));
+    }
+    let rule = match parse_mock_rule(body) {
+        Ok(rule) => rule,
+        Err(error) => return Ok(super::plain(StatusCode::BAD_REQUEST, &error)),
+    };
+    match runtime.update_mock_rule(id, rule)? {
+        Some(updated) => {
+            let body = serde_json::to_string_pretty(&updated)?;
+            super::response(StatusCode::OK, "application/json; charset=utf-8", body)
+        }
+        None => Ok(super::plain(StatusCode::NOT_FOUND, "mock rule not found")),
+    }
+}
+
+pub(super) fn mocks_delete<S>(
+    runtime: &Arc<ProxyRuntime<S>>,
+    id: &str,
+) -> Result<Response<ProxyBody>>
+where
+    S: SessionStore + 'static,
+{
+    if runtime.delete_mock_rule(id)? {
+        let body = serde_json::to_string(&json!({ "deleted": true, "id": id }))?;
+        super::response(StatusCode::OK, "application/json; charset=utf-8", body)
+    } else {
+        Ok(super::plain(StatusCode::NOT_FOUND, "mock rule not found"))
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct ReorderMocksRequest {
+    ids: Vec<String>,
+}
+
+pub(super) fn mocks_reorder<S>(
+    runtime: &Arc<ProxyRuntime<S>>,
+    body: &str,
+) -> Result<Response<ProxyBody>>
+where
+    S: SessionStore + 'static,
+{
+    let request = match serde_json::from_str::<ReorderMocksRequest>(body) {
+        Ok(request) => request,
+        Err(error) => {
+            return Ok(super::plain(
+                StatusCode::BAD_REQUEST,
+                &format!("invalid reorder request: {error}"),
+            ));
+        }
+    };
+    let config = match runtime.reorder_mock_rules(&request.ids) {
+        Ok(config) => config,
+        Err(error) => return Ok(super::plain(StatusCode::BAD_REQUEST, &error.to_string())),
+    };
+    let body = serde_json::to_string_pretty(&json!({ "rules": config.rules }))?;
+    super::response(StatusCode::OK, "application/json; charset=utf-8", body)
+}
+
+fn parse_mock_rule(body: &str) -> std::result::Result<easy_charles_core::mock::MockRule, String> {
+    let rule = serde_json::from_str::<easy_charles_core::mock::MockRule>(body)
+        .map_err(|error| format!("invalid mock rule JSON: {error}"))?;
+    rule.validate()?;
+    Ok(rule)
 }
 
 /// Minimal URL encoder so `/qr?text=...` round-trips http URLs without

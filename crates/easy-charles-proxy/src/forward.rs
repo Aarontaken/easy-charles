@@ -9,6 +9,7 @@ use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
+use easy_charles_core::mock::MockRule;
 use easy_charles_core::model::{BodyPreview, Session};
 use easy_charles_core::storage::SessionStore;
 use http::header::HOST;
@@ -572,6 +573,143 @@ async fn do_upstream_and_record<S>(
     let _ = tx.send(response);
 }
 
+/// Drain a mocked request body, wait for the configured latency, record the
+/// completed session, and return the synthetic response. Like upstream work,
+/// this runs in its own task so capture still completes if the client leaves.
+async fn do_mock_and_record<S>(
+    runtime: Arc<ProxyRuntime<S>>,
+    body: Incoming,
+    meta: RequestMeta,
+    rule: MockRule,
+    tx: oneshot::Sender<Response<ProxyBody>>,
+) where
+    S: SessionStore + 'static,
+{
+    let mut body = RequestCaptureBody::new(body, meta.request_body_preview.clone());
+    while let Some(frame) = body.frame().await {
+        if let Err(error) = frame {
+            let description = describe_error_chain(&error);
+            runtime.update_session(Session {
+                id: meta.id,
+                started_at: meta.started_at_str,
+                duration_ms: Some(meta.started_at.elapsed().as_millis()),
+                client_addr: meta.client_addr.to_string(),
+                scheme: meta.scheme,
+                method: meta.method,
+                host: meta.host,
+                port: meta.port,
+                path: meta.path,
+                status_code: None,
+                request_headers: meta.request_headers,
+                request_body_preview: meta.request_body_preview.preview(),
+                response_headers: vec![],
+                response_body_preview: empty_body_preview(),
+                ws_messages: None,
+                error: Some(description.clone()),
+            });
+            let response = web::response(
+                StatusCode::BAD_REQUEST,
+                "text/plain; charset=utf-8",
+                format!("proxy error while reading mocked request: {description}"),
+            )
+            .unwrap_or_else(|_| gateway_error_response());
+            let _ = tx.send(response);
+            return;
+        }
+    }
+
+    if rule.response.delay_ms > 0 {
+        tokio::time::sleep(Duration::from_millis(rule.response.delay_ms)).await;
+    }
+
+    let response_body = rule.response.body_bytes();
+    let mut builder = Response::builder().status(rule.response.status);
+    let has_content_type = rule
+        .response
+        .headers
+        .keys()
+        .any(|name| name.eq_ignore_ascii_case("content-type"));
+    for (name, value) in &rule.response.headers {
+        builder = builder.header(name, value);
+    }
+    if !has_content_type {
+        if rule.response.json.is_some() {
+            builder = builder.header("Content-Type", "application/json; charset=utf-8");
+        } else if rule.response.body.is_some() {
+            builder = builder.header("Content-Type", "text/plain; charset=utf-8");
+        }
+    }
+    builder = builder
+        .header("Content-Length", response_body.len().to_string())
+        .header("X-Easy-Charles-Mock", "true")
+        .header("X-Easy-Charles-Mock-Rule-Id", &rule.id)
+        .header(
+            "X-Easy-Charles-Mock-Rule",
+            encode_mock_rule_header(&rule.name),
+        );
+
+    let response = match builder.body(crate::proxy_body::fixed(response_body.clone())) {
+        Ok(response) => response,
+        Err(error) => {
+            let description = format!("failed to build mock response: {error}");
+            runtime.update_session(Session {
+                id: meta.id,
+                started_at: meta.started_at_str,
+                duration_ms: Some(meta.started_at.elapsed().as_millis()),
+                client_addr: meta.client_addr.to_string(),
+                scheme: meta.scheme,
+                method: meta.method,
+                host: meta.host,
+                port: meta.port,
+                path: meta.path,
+                status_code: None,
+                request_headers: meta.request_headers,
+                request_body_preview: meta.request_body_preview.preview(),
+                response_headers: vec![],
+                response_body_preview: empty_body_preview(),
+                ws_messages: None,
+                error: Some(description),
+            });
+            let _ = tx.send(gateway_error_response());
+            return;
+        }
+    };
+    let response_headers = headers_to_vec(response.headers());
+    runtime.update_session(Session {
+        id: meta.id,
+        started_at: meta.started_at_str,
+        duration_ms: Some(meta.started_at.elapsed().as_millis()),
+        client_addr: meta.client_addr.to_string(),
+        scheme: meta.scheme,
+        method: meta.method,
+        host: meta.host,
+        port: meta.port,
+        path: meta.path,
+        status_code: Some(rule.response.status),
+        request_headers: meta.request_headers,
+        request_body_preview: meta.request_body_preview.preview(),
+        response_headers,
+        response_body_preview: preview_body(&response_body, runtime.config.max_body_bytes),
+        ws_messages: None,
+        error: None,
+    });
+    let _ = tx.send(response);
+}
+
+/// Header values must be ASCII. Percent-encoding keeps arbitrary user-facing
+/// rule names diagnosable without rejecting names such as Chinese text.
+fn encode_mock_rule_header(name: &str) -> String {
+    let mut encoded = String::with_capacity(name.len());
+    for byte in name.bytes() {
+        if matches!(byte, b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b' ' | b'-' | b'_' | b'.') {
+            encoded.push(byte as char);
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    encoded
+}
+
 /// Build a pending (in-flight) `Session` record from known request metadata.
 /// Fields that require the upstream response are left at their zero/None values.
 fn pending_session(meta: &RequestMeta) -> Session {
@@ -821,6 +959,49 @@ where
     let request_headers = headers_to_vec(&parts.headers);
     let request_body_preview = SharedBodyCapture::new(runtime.config.max_body_bytes);
 
+    let matched_mock = runtime.mocks.find_match(
+        &scheme,
+        &parts.method,
+        &host,
+        port,
+        parts.uri.path(),
+        parts.uri.query(),
+        &parts.headers,
+    );
+
+    let meta = RequestMeta {
+        id: request_id,
+        started_at_str: rfc3339_now(),
+        started_at,
+        client_addr,
+        scheme: scheme.clone(),
+        method: parts.method.as_str().to_string(),
+        host: host.clone(),
+        port,
+        path,
+        request_headers,
+        request_body_preview: request_body_preview.clone(),
+    };
+
+    // Insert a pending session immediately so both real and mocked requests
+    // appear in the WebUI as soon as they arrive.
+    runtime.record_session(pending_session(&meta));
+
+    if let Some(rule) = matched_mock {
+        let (tx, rx) = oneshot::channel();
+        tokio::spawn(do_mock_and_record(
+            Arc::clone(runtime),
+            body,
+            meta,
+            rule,
+            tx,
+        ));
+        let response = rx.await.unwrap_or_else(|_| gateway_error_response());
+        let (parts, body) = response.into_parts();
+        let throttled = crate::throttle::ThrottledBody::new(body, runtime.throttle.clone());
+        return Ok(http::Response::from_parts(parts, throttled.boxed()));
+    }
+
     let mut builder = Request::builder()
         .method(parts.method.clone())
         .uri(upstream_uri)
@@ -835,24 +1016,6 @@ where
     let upstream_body =
         crate::throttle::UploadThrottledBody::new(upstream_body, runtime.throttle.clone()).boxed();
     let upstream_request = builder.body(upstream_body)?;
-
-    let meta = RequestMeta {
-        id: request_id,
-        started_at_str: rfc3339_now(),
-        started_at,
-        client_addr,
-        scheme,
-        method: parts.method.as_str().to_string(),
-        host,
-        port,
-        path,
-        request_headers,
-        request_body_preview,
-    };
-
-    // Insert a pending session immediately so the request is visible in the
-    // WebUI as soon as it arrives, before the upstream responds.
-    runtime.record_session(pending_session(&meta));
 
     // Spawn the upstream round-trip and session update in an independent
     // task. This task is NOT tied to the client connection — even if the

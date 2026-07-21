@@ -1,0 +1,43 @@
+{
+  "rules": [
+    {
+      "name": "用户详情",
+      "match": {
+        "scheme": "https",
+        "method": "GET",
+        "host": "api.example.com",
+        "path": "/v1/users/*"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Cache-Control": "no-store"
+        },
+        "json": {
+          "id": 10001,
+          "name": "Mock User",
+          "source": "easy-charles"
+        },
+        "delay_ms": 150
+      }
+    },
+    {
+      "name": "维护页",
+      "enabled": false,
+      "match": {
+        "host": "api.example.com",
+        "path": "/v1/*"
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "Content-Type": "application/json; charset=utf-8"
+        },
+        "json": {
+          "code": "MAINTENANCE",
+          "message": "Service temporarily unavailable"
+        }
+      }
+    }
+  ]
+}

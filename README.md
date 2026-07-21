@@ -33,6 +33,9 @@ Useful flags:
   cached on disk for reliable WebUI preview (default `64m`).
 - `--max-media-cache-bytes SIZE` — cap the aggregate on-disk media preview
   cache; oldest complete entries are evicted first (default `512m`).
+- `--mock-file PATH` — optional advanced import/seed for Mock rules. Most users
+  can create and manage rules directly in the WebUI; see
+  [Mock response rules](docs/mock-rules.md).
 - `--ready-file PATH` — write a small JSON file (atomically) once the
   daemon is bound, so an automation agent can poll and then read the
   effective `primary_address`, `listen`, `cert_url`, and `pid`.
@@ -129,6 +132,10 @@ What works today:
   reachable regardless.
 - `sessions list` supports server-side filtering: `--host`, `--method`, `--status`, `--path`.
 - HTTP/1.1 proxying + HTTPS MITM with an auto-generated root CA.
+- WebUI Mock Studio: create a rule from scratch or directly from a captured
+  request, edit JSON/text responses, enable/disable, reorder, duplicate, and
+  delete rules. Changes are persisted automatically and take effect instantly.
+  Unmatched traffic still goes upstream.
 - In-memory session store with FIFO eviction.
 - Embedded web UI at `/app` with a quick-access onboarding panel (live
   proxy address, scan-to-install cert QR code, live connected-clients

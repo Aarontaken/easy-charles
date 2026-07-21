@@ -38,6 +38,7 @@ use crate::clients::{ClientRecord, ClientRegistry, RecordOutcome};
 use crate::connect::handle_connect;
 use crate::fdlimit;
 use crate::media::MediaBodyStore;
+use crate::mocks::MockRuleStore;
 use crate::upstream::MaybeProxyConnector;
 use crate::web;
 use crate::ProxyBody;
@@ -79,6 +80,7 @@ where
     pub(crate) events: crate::events::EventBus,
     pub(crate) throttle: Arc<RwLock<ThrottleConfig>>,
     pub(crate) media_bodies: MediaBodyStore,
+    pub(crate) mocks: Arc<MockRuleStore>,
 }
 
 impl<S> Clone for ProxyRuntime<S>
@@ -96,6 +98,7 @@ where
             events: self.events.clone(),
             throttle: self.throttle.clone(),
             media_bodies: self.media_bodies.clone(),
+            mocks: self.mocks.clone(),
         }
     }
 }
@@ -105,6 +108,10 @@ where
     S: SessionStore + 'static,
 {
     pub fn new(config: ProxyConfig, store: Arc<S>) -> Result<Self> {
+        let mocks = Arc::new(
+            MockRuleStore::load(&config.data_dir, config.mocks.clone())
+                .context("failed to initialize mock rule store")?,
+        );
         let connector = MaybeProxyConnector::new(config.upstream_proxy.clone());
         let client = Client::builder(TokioExecutor::new()).build(
             HttpsConnectorBuilder::new()
@@ -132,6 +139,7 @@ where
             events: crate::events::EventBus::new(EVENT_BUS_CAPACITY),
             throttle: Arc::new(RwLock::new(ThrottleConfig::default())),
             media_bodies,
+            mocks,
         })
     }
 
@@ -309,6 +317,45 @@ where
 
     pub fn has_client_allowlist(&self) -> bool {
         !self.config.client_allowlist.is_empty()
+    }
+
+    pub fn mock_rule_count(&self) -> usize {
+        self.mocks
+            .snapshot()
+            .rules
+            .iter()
+            .filter(|rule| rule.enabled)
+            .count()
+    }
+
+    pub fn mock_rules(&self) -> easy_charles_core::mock::MockConfig {
+        self.mocks.snapshot()
+    }
+
+    pub fn create_mock_rule(
+        &self,
+        rule: easy_charles_core::mock::MockRule,
+    ) -> Result<easy_charles_core::mock::MockRule> {
+        self.mocks.create(rule)
+    }
+
+    pub fn update_mock_rule(
+        &self,
+        id: &str,
+        rule: easy_charles_core::mock::MockRule,
+    ) -> Result<Option<easy_charles_core::mock::MockRule>> {
+        self.mocks.update(id, rule)
+    }
+
+    pub fn delete_mock_rule(&self, id: &str) -> Result<bool> {
+        self.mocks.delete(id)
+    }
+
+    pub fn reorder_mock_rules(
+        &self,
+        ids: &[String],
+    ) -> Result<easy_charles_core::mock::MockConfig> {
+        self.mocks.reorder(ids)
     }
 
     /// Lossy renderer for printing the allowlist back to the operator.

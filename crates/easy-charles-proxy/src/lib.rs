@@ -23,6 +23,7 @@ mod connect;
 mod fdlimit;
 mod forward;
 mod media;
+mod mocks;
 mod qr;
 mod runtime;
 mod throttle;

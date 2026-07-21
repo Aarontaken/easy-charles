@@ -149,6 +149,10 @@ fn render_status_human(payload: &serde_json::Value) -> String {
         .get("loopback_only")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
+    let mock_count = payload
+        .get("mock_rule_count")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
     let allow_label = if allow.is_empty() {
         if loopback {
             "(any local client)".to_string()
@@ -160,7 +164,7 @@ fn render_status_human(payload: &serde_json::Value) -> String {
     };
 
     format!(
-        "primary:    {primary}\ncert:       {cert}\nallowlist:  {allow_label}\nloopback:   {}",
+        "primary:    {primary}\ncert:       {cert}\nallowlist:  {allow_label}\nloopback:   {}\nmocks:      {mock_count} enabled",
         if loopback { "yes" } else { "no" },
     )
 }
@@ -208,6 +212,8 @@ mod tests {
                         client_addr: "127.0.0.1:54321".into(),
             response_content_type: None,
             response_body_size: None,
+            mock_rule_id: None,
+            mock_rule_name: None,
         }]
     }
 

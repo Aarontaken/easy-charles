@@ -19,6 +19,11 @@ pub struct SessionSummary {
     /// Raw byte size of the response body (i.e. `response_body_preview.size`,
     /// preserved even if the preview itself was truncated).
     pub response_body_size: Option<u64>,
+    /// Present when the response was produced by an easy-charles Mock rule.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mock_rule_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mock_rule_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -75,6 +80,10 @@ impl Session {
             client_addr: self.client_addr.clone(),
             response_content_type: parse_content_type(&self.response_headers),
             response_body_size: Some(self.response_body_preview.size as u64),
+            mock_rule_id: header_value(&self.response_headers, "x-easy-charles-mock-rule-id")
+                .map(ToOwned::to_owned),
+            mock_rule_name: header_value(&self.response_headers, "x-easy-charles-mock-rule")
+                .map(decode_percent_header),
         }
     }
 }
@@ -217,6 +226,42 @@ pub fn parse_content_type(headers: &[Header]) -> Option<String> {
     None
 }
 
+fn header_value<'a>(headers: &'a [Header], name: &str) -> Option<&'a str> {
+    headers
+        .iter()
+        .find(|header| header.name.eq_ignore_ascii_case(name))
+        .map(|header| header.value.as_str())
+}
+
+fn decode_percent_header(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' && index + 2 < bytes.len() {
+            if let (Some(high), Some(low)) =
+                (hex_nibble(bytes[index + 1]), hex_nibble(bytes[index + 2]))
+            {
+                decoded.push((high << 4) | low);
+                index += 3;
+                continue;
+            }
+        }
+        decoded.push(bytes[index]);
+        index += 1;
+    }
+    String::from_utf8_lossy(&decoded).into_owned()
+}
+
+fn hex_nibble(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WsMessage {
     /// Per-connection auto-incrementing frame number.
@@ -250,4 +295,17 @@ pub enum WsOpcode {
     Close,
     Ping,
     Pong,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::decode_percent_header;
+
+    #[test]
+    fn decodes_mock_rule_name_header() {
+        assert_eq!(
+            decode_percent_header("%E7%94%A8%E6%88%B7%E8%AF%A6%E6%83%85 Mock"),
+            "用户详情 Mock"
+        );
+    }
 }

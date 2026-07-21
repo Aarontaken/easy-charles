@@ -1,6 +1,8 @@
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::PathBuf;
 
+use crate::mock::MockConfig;
+
 pub const DEFAULT_MAX_BODY_BYTES: usize = 1024 * 1024;
 pub const DEFAULT_MAX_WIRE_BODY_BYTES: usize = 16 * 1024 * 1024;
 pub const DEFAULT_MAX_MEDIA_BODY_BYTES: usize = 64 * 1024 * 1024;
@@ -29,6 +31,9 @@ pub struct ProxyConfig {
     /// always remains accessible regardless of this filter, so the
     /// operator never locks themselves out.
     pub client_allowlist: Vec<ClientMatcher>,
+    /// Static response rules. The first enabled matching rule short-circuits
+    /// the upstream request while still creating a normal captured session.
+    pub mocks: MockConfig,
 }
 
 /// A single rule for "is this client IP allowed through".
@@ -160,6 +165,7 @@ impl Default for ProxyConfig {
             data_dir: PathBuf::from(".easy-charles"),
             upstream_proxy: None,
             client_allowlist: Vec::new(),
+            mocks: MockConfig::default(),
         }
     }
 }

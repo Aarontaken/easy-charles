@@ -223,6 +223,9 @@
     .table-row { padding-top: 5px; padding-bottom: 5px; border-bottom: 1px solid var(--border-soft); cursor: pointer; }
     .table-row:hover { background: var(--surface-2); }
     .table-row[aria-selected="true"] { background: var(--row-active); box-shadow: inset 3px 0 0 var(--row-active-bar); }
+    .table-row.is-mocked { background: linear-gradient(90deg, rgba(232,93,4,.09), transparent 38%); }
+    .table-row.is-mocked::before { content: ''; position: absolute; left: 0; top: 4px; bottom: 4px; width: 3px; border-radius: 0 3px 3px 0; background: #e85d04; }
+    .table-row.is-mocked[aria-selected="true"] { background: linear-gradient(90deg, rgba(232,93,4,.13), var(--row-active) 55%); }
     .col-star { display: grid; place-items: center; color: var(--mark); }
     .row-mark-btn {
       display: grid; place-items: center; width: 20px; height: 20px; padding: 0;
@@ -249,6 +252,8 @@
     .col-status[data-c="3"] { color: var(--info); }
     .col-status[data-c="4"] { color: var(--warn); }
     .col-status[data-c="5"], .col-status[data-c="err"] { color: var(--err); }
+    .col-status.has-mock { display: flex; align-items: center; gap: 5px; }
+    .mock-hit-pill { display: inline-flex; align-items: center; height: 16px; padding: 0 5px; border-radius: 4px; background: #e85d04; color: #fff; font: 800 8px/1 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .05em; box-shadow: 0 2px 6px rgba(232,93,4,.22); }
     .col-device, .col-time, .col-dur, .col-size { color: var(--muted); }
 
     .detail-pane {
@@ -305,6 +310,10 @@
       color: var(--text); background: var(--surface-2); border: 1px solid var(--border-soft);
       border-radius: 4px; padding: 1px 5px;
     }
+    .ec-mock-hit-banner { display: flex; align-items: center; gap: 8px; margin-top: 8px; padding: 7px 9px; border: 1px solid rgba(232,93,4,.28); border-radius: 8px; background: rgba(232,93,4,.08); color: #e85d04; font-size: 10px; }
+    .ec-mock-hit-banner strong { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: 4px; background: #e85d04; color: #fff; font: 800 9px/1 ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .ec-mock-hit-banner span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+    .ec-mock-hit-banner button { border: 0; background: transparent; color: #e85d04; cursor: pointer; font: 700 10px var(--font-sans); }
     .badge { display: inline-flex; align-items: center; padding: 2px 7px; border-radius: 999px; font-size: 10px; font-weight: 750; }
     .badge.ok { background: rgba(22,163,74,0.12); color: var(--ok); }
     .badge.info { background: rgba(37,99,235,0.12); color: var(--info); }
@@ -871,6 +880,7 @@
     .quick-chip[data-on="true"] { background: var(--surface); color: var(--accent); border-color: var(--accent); box-shadow: 0 1px 2px rgba(15,23,42,0.06); }
     .quick-chip[data-tone="danger"][data-on="true"] { color: var(--err); border-color: var(--err); background: rgba(220,38,38,0.08); }
     .quick-chip[data-tone="warn"][data-on="true"] { color: var(--warn); border-color: var(--warn); background: rgba(234,88,12,0.08); }
+    .quick-chip[data-tone="mock"][data-on="true"] { color: #e85d04; border-color: #e85d04; background: rgba(232,93,4,.09); }
     .quick-chip .ic { width: 12px; height: 12px; }
     /* ====== end quick filters ====== */
 
@@ -894,6 +904,107 @@
     }
     .ec-drawer-body span { display: flex; gap: 12px; flex-wrap: wrap; color: var(--text); }
     /* ====== end task 17 ====== */
+
+    /* ====== mock studio ====== */
+    #mock-drawer {
+      --mock-accent: #e85d04;
+      width: min(960px, 94vw);
+      background:
+        linear-gradient(135deg, color-mix(in srgb, var(--mock-accent) 5%, transparent), transparent 34%),
+        var(--surface);
+      box-shadow: -18px 0 50px rgba(15, 23, 42, .16);
+    }
+    #mock-drawer .ec-drawer-head { min-height: 58px; padding-inline: 18px; }
+    .mock-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .mock-title-mark {
+      width: 30px; height: 30px; display: grid; place-items: center;
+      border-radius: 8px; background: var(--mock-accent); color: #fff;
+      box-shadow: 0 7px 18px color-mix(in srgb, var(--mock-accent) 25%, transparent);
+    }
+    .mock-title-copy { display: grid; line-height: 1.1; }
+    .mock-title-copy strong { font-size: 14px; letter-spacing: .01em; }
+    .mock-title-copy small { margin-top: 4px; color: var(--muted); font-size: 10px; font-weight: 500; }
+    .mock-live-count {
+      display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px;
+      border: 1px solid color-mix(in srgb, var(--mock-accent) 28%, var(--border));
+      border-radius: 999px; background: color-mix(in srgb, var(--mock-accent) 8%, transparent);
+      color: var(--mock-accent); font-size: 10px; font-weight: 700;
+    }
+    .mock-live-count::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 14%, transparent); }
+    .mock-studio { flex: 1; min-height: 0; display: grid; grid-template-columns: 310px minmax(0, 1fr); }
+    .mock-list-pane { min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--border); background: color-mix(in srgb, var(--surface-2) 72%, transparent); }
+    .mock-list-intro { padding: 13px 14px 10px; border-bottom: 1px solid var(--border-soft); color: var(--muted); font-size: 10px; line-height: 1.55; }
+    .mock-rule-list { flex: 1; overflow: auto; padding: 9px; display: flex; flex-direction: column; gap: 7px; }
+    .mock-rule-card {
+      position: relative; display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 8px;
+      padding: 10px 9px; border: 1px solid var(--border); border-radius: 10px;
+      background: var(--surface); cursor: pointer;
+      transition: border-color .14s ease, box-shadow .14s ease, transform .14s ease, opacity .14s ease;
+    }
+    .mock-rule-card:hover { border-color: color-mix(in srgb, var(--mock-accent) 40%, var(--border)); transform: translateY(-1px); }
+    .mock-rule-card[data-selected="true"] { border-color: var(--mock-accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--mock-accent) 10%, transparent); }
+    .mock-rule-card[data-enabled="false"] { opacity: .58; }
+    .mock-priority { width: 24px; height: 24px; display: grid; place-items: center; border-radius: 6px; background: var(--surface-2); color: var(--muted); font: 700 10px/1 ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .mock-card-main { min-width: 0; }
+    .mock-card-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 720; }
+    .mock-card-match { margin-top: 5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font: 10px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .mock-card-meta { display: flex; align-items: center; gap: 5px; margin-top: 7px; }
+    .mock-status-chip { padding: 2px 5px; border-radius: 4px; background: color-mix(in srgb, var(--mock-accent) 9%, transparent); color: var(--mock-accent); font: 700 9px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .mock-delay-chip { color: var(--muted); font-size: 9px; }
+    .mock-card-tools { display: flex; align-items: flex-start; gap: 2px; }
+    .mock-mini-btn { width: 22px; height: 22px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 5px; background: transparent; color: var(--muted); cursor: pointer; }
+    .mock-mini-btn:hover { background: var(--surface-2); color: var(--text); }
+    .mock-toggle { position: relative; width: 28px; height: 16px; flex: none; }
+    .mock-toggle input { position: absolute; opacity: 0; pointer-events: none; }
+    .mock-toggle span { position: absolute; inset: 0; border-radius: 999px; background: var(--border); transition: .15s ease; }
+    .mock-toggle span::after { content: ''; position: absolute; width: 12px; height: 12px; top: 2px; left: 2px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.25); transition: .15s ease; }
+    .mock-toggle input:checked + span { background: var(--mock-accent); }
+    .mock-toggle input:checked + span::after { transform: translateX(12px); }
+    .mock-switch { position: relative; width: 28px; height: 16px; flex: none; padding: 0; border: 0; border-radius: 999px; background: var(--border); cursor: pointer; transition: .15s ease; }
+    .mock-switch::after { content: ''; position: absolute; width: 12px; height: 12px; top: 2px; left: 2px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.25); transition: .15s ease; }
+    .mock-switch[aria-checked="true"] { background: var(--mock-accent); }
+    .mock-switch[aria-checked="true"]::after { transform: translateX(12px); }
+    .mock-empty { margin: auto; padding: 28px 18px; text-align: center; color: var(--muted); font-size: 11px; line-height: 1.7; }
+    .mock-empty .glyph { width: 46px; height: 46px; display: grid; place-items: center; margin: 0 auto 10px; border: 1px dashed color-mix(in srgb, var(--mock-accent) 48%, var(--border)); border-radius: 14px; color: var(--mock-accent); background: color-mix(in srgb, var(--mock-accent) 7%, transparent); }
+    .mock-editor-pane { min-width: 0; min-height: 0; overflow: auto; }
+    .mock-editor-empty { min-height: 100%; display: grid; place-items: center; padding: 40px; color: var(--muted); text-align: center; }
+    .mock-form { min-height: 100%; display: flex; flex-direction: column; }
+    .mock-form-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 10px; padding: 14px 18px; border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--surface) 92%, transparent); backdrop-filter: blur(12px); }
+    .mock-form-head input[type="text"] { flex: 1; min-width: 0; height: 34px; padding: 0 10px; border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--text); font: 720 15px/1 var(--font-sans); }
+    .mock-form-head input[type="text"]:focus { outline: 0; border-color: var(--mock-accent); background: var(--surface-2); }
+    .mock-form-body { padding: 16px 18px 22px; display: grid; gap: 16px; }
+    .mock-section { border: 1px solid var(--border); border-radius: 11px; background: var(--surface); overflow: hidden; }
+    .mock-section-title { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 12px; border-bottom: 1px solid var(--border-soft); background: var(--surface-2); color: var(--muted); font-size: 10px; font-weight: 760; letter-spacing: .08em; text-transform: uppercase; }
+    .mock-section-title code { color: var(--mock-accent); font-size: 9px; letter-spacing: 0; text-transform: none; }
+    .mock-fields { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 11px; padding: 12px; }
+    .mock-field { grid-column: span 6; display: grid; gap: 5px; min-width: 0; }
+    .mock-field.span-2 { grid-column: span 2; }
+    .mock-field.span-3 { grid-column: span 3; }
+    .mock-field.span-4 { grid-column: span 4; }
+    .mock-field.span-8 { grid-column: span 8; }
+    .mock-field.span-12 { grid-column: span 12; }
+    .mock-field > span { color: var(--muted); font-size: 10px; }
+    .mock-field input, .mock-field select, .mock-field textarea {
+      width: 100%; min-width: 0; box-sizing: border-box; border: 1px solid var(--border); border-radius: 7px;
+      background: var(--surface-2); color: var(--text); font: 11px/1.5 var(--font-sans); outline: 0;
+    }
+    .mock-field input, .mock-field select { height: 31px; padding: 0 8px; }
+    .mock-field textarea { min-height: 72px; padding: 8px 9px; resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .mock-field textarea.mock-body-editor { min-height: 210px; line-height: 1.6; tab-size: 2; }
+    .mock-field input:focus, .mock-field select:focus, .mock-field textarea:focus { border-color: var(--mock-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--mock-accent) 10%, transparent); background: var(--surface); }
+    .mock-request-preview { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-top: 1px dashed var(--border); background: color-mix(in srgb, var(--mock-accent) 4%, transparent); font: 10px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; overflow: hidden; }
+    .mock-request-preview b { color: var(--mock-accent); }
+    .mock-request-preview span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .mock-form-actions { position: sticky; bottom: 0; z-index: 2; display: flex; justify-content: flex-end; gap: 8px; padding: 11px 18px; border-top: 1px solid var(--border); background: color-mix(in srgb, var(--surface) 93%, transparent); backdrop-filter: blur(12px); }
+    .mock-save-btn { background: var(--mock-accent) !important; border-color: var(--mock-accent) !important; color: #fff !important; box-shadow: 0 5px 14px color-mix(in srgb, var(--mock-accent) 22%, transparent); }
+    .mock-danger { color: var(--err) !important; }
+    @media (max-width: 760px) {
+      #mock-drawer { width: 100vw; }
+      .mock-studio { grid-template-columns: 1fr; grid-template-rows: minmax(180px, 34vh) minmax(0, 1fr); }
+      .mock-list-pane { border-right: 0; border-bottom: 1px solid var(--border); }
+      .mock-field, .mock-field.span-2, .mock-field.span-3, .mock-field.span-4, .mock-field.span-8 { grid-column: span 12; }
+    }
+    /* ====== end mock studio ====== */
 
     /* ====== mute (task 18) ====== */
     .table-row.is-muted { opacity: 0.45; text-decoration: line-through; }
@@ -981,6 +1092,7 @@
       </div>
       <button class="ec-btn" id="adv-filter-btn" type="button"><svg class="ic"><use href="#ic-filter"/></svg> 过滤</button>
       <button class="ec-btn" id="mute-rules-btn" type="button"><svg class="ic"><use href="#ic-ban"/></svg> 屏蔽规则 <span id="mute-count" class="muted"></span></button>
+      <button class="ec-btn" id="mock-rules-btn" type="button"><svg class="ic"><use href="#ic-code"/></svg> Mock <span id="mock-count" class="muted">0</span></button>
       <button class="ec-btn" id="follow-btn" type="button" data-on="true"><svg class="ic"><use href="#ic-arrow-down"/></svg> 跟随最新</button>
     </div>
     <div class="toolbar-row2" id="quick-filters" role="toolbar" aria-label="快速筛选">
@@ -995,6 +1107,7 @@
         <button class="quick-chip" data-filter="slow" data-tone="warn" type="button">慢请求</button>
         <button class="quick-chip" data-filter="large" type="button">大响应</button>
         <button class="quick-chip" data-filter="write" type="button">写操作</button>
+        <button class="quick-chip" data-filter="mock" data-tone="mock" type="button"><svg class="ic"><use href="#ic-code"/></svg>Mock</button>
       </div>
     </div>
 
@@ -1074,6 +1187,25 @@
       <button class="ec-btn" data-act="close" type="button"><svg class="ic"><use href="#ic-x"/></svg></button>
     </div>
     <div class="ec-drawer-body" id="mute-list"></div>
+  </aside>
+
+  <aside class="ec-drawer" id="mock-drawer" aria-label="Mock 工作台">
+    <div class="ec-drawer-head">
+      <div class="mock-title">
+        <span class="mock-title-mark"><svg class="ic"><use href="#ic-code"/></svg></span>
+        <span class="mock-title-copy"><strong>Mock Studio</strong><small>首条命中 · 修改后立即生效</small></span>
+      </div>
+      <span class="mock-live-count" id="mock-active-count">0 条已启用</span>
+      <button class="ec-btn" id="mock-new-btn" type="button">＋ 新建规则</button>
+      <button class="ec-btn" id="mock-close-btn" type="button" aria-label="关闭 Mock 工作台"><svg class="ic"><use href="#ic-x"/></svg></button>
+    </div>
+    <div class="mock-studio">
+      <section class="mock-list-pane">
+        <div class="mock-list-intro">规则按优先级从上到下匹配。选择规则即可编辑，开关会即时生效。</div>
+        <div class="mock-rule-list" id="mock-rule-list"></div>
+      </section>
+      <section class="mock-editor-pane" id="mock-editor"></section>
+    </div>
   </aside>
 
   <script>
@@ -1174,7 +1306,7 @@
       }
     }
 
-    const QUICK_FILTERS = new Set(['', 'api', 'static', 'error', 'slow', 'large', 'write', 'other']);
+    const QUICK_FILTERS = new Set(['', 'api', 'static', 'error', 'slow', 'large', 'write', 'mock', 'other']);
 
     function normalizeQuickFilter(value, legacyTypeFilter) {
       if (typeof value === 'string' && QUICK_FILTERS.has(value)) return value;
@@ -1378,6 +1510,8 @@
           return (session.response_body_size ?? 0) >= QUICK_LARGE_BYTES;
         case 'write':
           return WRITE_METHODS.has((session.method ?? '').toUpperCase());
+        case 'mock':
+          return !!session.mock_rule_id;
         case 'other':
           return !isApiLikeSession(session) && !isStaticLikeSession(session);
         default:
@@ -1903,6 +2037,19 @@
       return session.response_content_type
         ?? (session.response_headers || []).find(h => h.name.toLowerCase() === 'content-type')?.value?.split(';')[0]?.trim()?.toLowerCase()
         ?? '';
+    }
+
+    function sessionMockInfo(session) {
+      let id = session.mock_rule_id ?? null;
+      let name = session.mock_rule_name ?? null;
+      for (const header of (session.response_headers || [])) {
+        const key = header.name.toLowerCase();
+        if (key === 'x-easy-charles-mock-rule-id') id = header.value;
+        if (key === 'x-easy-charles-mock-rule') {
+          try { name = decodeURIComponent(header.value); } catch (_) { name = header.value; }
+        }
+      }
+      return id ? { id, name: name || '未命名规则' } : null;
     }
 
     let mediaPreviewBg = 'checker';
@@ -2488,8 +2635,9 @@
       const hideMuted = getState().hideMuted ?? true;
       const muted = !hideMuted && isMuted(s, rules);
       const rowQuickFilter = quickFilterForSession(s);
+      const mockInfo = sessionMockInfo(s);
       return `
-          <div class="table-row${muted ? ' is-muted' : ''}" data-id="${escapeHtml(s.id)}" data-host="${escapeHtml(s.host)}" data-path="${escapeHtml(s.path)}" data-method="${escapeHtml(s.method)}" data-mime="${escapeHtml(s.response_content_type ?? '')}" data-quick-filter="${escapeHtml(rowQuickFilter)}" data-status="${escapeHtml(String(status))}" data-device="${escapeHtml(ip)}" aria-selected="${s.id === state.selectedId}">
+          <div class="table-row${muted ? ' is-muted' : ''}${mockInfo ? ' is-mocked' : ''}" data-id="${escapeHtml(s.id)}" data-host="${escapeHtml(s.host)}" data-path="${escapeHtml(s.path)}" data-method="${escapeHtml(s.method)}" data-mime="${escapeHtml(s.response_content_type ?? '')}" data-quick-filter="${escapeHtml(rowQuickFilter)}" data-status="${escapeHtml(String(status))}" data-device="${escapeHtml(ip)}" data-mock-rule-id="${escapeHtml(mockInfo?.id ?? '')}" data-mock-rule-name="${escapeHtml(mockInfo?.name ?? '')}" aria-selected="${s.id === state.selectedId}">
             <div class="col-star"><button class="row-mark-btn" data-act="toggle-mark" data-on="${isStarred}" aria-pressed="${isStarred}" aria-label="${isStarred ? '取消标记' : '标记请求'}" title="${isStarred ? '取消标记' : '标记本次请求'}"><svg class="ic"><use href="#${isStarred ? 'ic-star-fill' : 'ic-star'}"/></svg></button></div>
             <div class="col-time">${escapeHtml(fmtTime(s.started_at))}</div>
             <div class="col-method" data-m="${mb}">${escapeHtml(s.method)}<div class="cell-hover for-method"><button data-act="filter-method">只看 ${escapeHtml(s.method)}</button></div></div>
@@ -2497,11 +2645,12 @@
             <div class="col-host"><b class="host-text">${escapeHtml(s.host)}</b><!-- --><span class="path-text"> ${escapeHtml(s.path)}</span><div class="cell-hover for-host"><button data-act="filter-host">只看此 host</button><button data-act="mute-host">屏蔽此 host</button></div><div class="cell-hover for-path"><button data-act="filter-path">只看此 path</button><button data-act="mute-path">屏蔽此 path</button></div></div>
             <div class="col-size">${escapeHtml(size)}</div>
             <div class="col-device">${escapeHtml(primary || ip)}<div class="cell-hover for-device"><button data-act="filter-device">只看此设备</button></div></div>
-            <div class="col-status" data-c="${sb}">${escapeHtml(String(status))}<div class="cell-hover for-status"><button data-act="filter-status">只看 ${escapeHtml(String(status))}</button></div></div>
+            <div class="col-status${mockInfo ? ' has-mock' : ''}" data-c="${sb}">${mockInfo ? `<span class="mock-hit-pill" title="命中 Mock：${escapeHtml(mockInfo.name)}">MOCK</span>` : `<span>${escapeHtml(String(status))}</span>`}<div class="cell-hover for-status"><button data-act="filter-status">只看 ${escapeHtml(String(status))}</button></div></div>
             <div class="col-dur">${escapeHtml(fmtDur(s.duration_ms))}</div>
             <div class="row-hover-actions">
               <button class="ec-btn" data-act="copy-url" title="复制 URL"><svg class="ic"><use href="#ic-link"/></svg></button>
               <button class="ec-btn" data-act="copy-curl" title="复制 cURL"><svg class="ic"><use href="#ic-terminal"/></svg></button>
+              <button class="ec-btn" data-act="mock" title="${mockInfo ? '编辑命中的 Mock 规则' : '用本次响应创建 Mock'}"><svg class="ic"><use href="#ic-code"/></svg></button>
               <button class="ec-btn" data-act="row-more" title="更多"><svg class="ic"><use href="#ic-chevron-down"/></svg></button>
             </div>
           </div>`;
@@ -2528,7 +2677,7 @@
         const ip = ipFromAddr(s.client_addr);
         if (state.devices.length && onIPs.size && !onIPs.has(ip)) return false;
         if (q) {
-          const hay = `${s.method} ${s.host} ${s.path} ${s.status_code ?? ""} ${s.error ?? ""}`.toLowerCase();
+          const hay = `${s.method} ${s.host} ${s.path} ${s.status_code ?? ""} ${s.error ?? ""} ${s.mock_rule_name ?? ""} ${s.mock_rule_id ? 'mock' : ''}`.toLowerCase();
           const hasPrefix = /^[a-z]+:/i.test(state.search.trim());
           if (!hasPrefix && !hay.includes(q)) return false;
         }
@@ -2618,6 +2767,10 @@
         case 'copy-curl':
           if (session) loadDetailThen(id, (full) => { copyText(sessionToCurl(full)); showToast('已复制 cURL'); });
           break;
+        case 'mock':
+          if (session?.mock_rule_id) openMockStudioForRule(session.mock_rule_id);
+          else if (session) loadDetailThen(id, (full) => openMockStudio(full));
+          break;
         case 'row-more':
           loadDetailThen(id, (full) => showMoreMenu(btn, full));
           break;
@@ -2670,6 +2823,7 @@
         { icon: 'ic-clipboard',     label: '复制 URL',     act: 'copy-url' },
         { icon: 'ic-terminal',      label: '复制 cURL',    act: 'copy-curl' },
         { icon: 'ic-clipboard',     label: '复制响应',     act: 'ctx-copy-resp' },
+        { icon: 'ic-code',          label: ctx.mockRuleId ? '编辑命中的 Mock' : '用本次响应创建 Mock', act: 'ctx-create-mock' },
         { icon: isMarked ? 'ic-star-fill' : 'ic-star', label: isMarked ? '取消标记' : '标记此请求', act: 'ctx-toggle-star' },
         { icon: 'ic-external-link', label: '在新窗口打开', act: 'ctx-open-new' },
       ];
@@ -2721,6 +2875,7 @@
         method: row.dataset.method,
         status: row.dataset.status,
         device: row.dataset.device,
+        mockRuleId: row.dataset.mockRuleId,
       };
       CTX._ctx = { cellKind, ...ctx };
       const groups = buildCtxItems(cellKind, ctx);
@@ -2769,6 +2924,10 @@
             const text = full.response_body_preview?.text ?? '';
             copyText(text); showToast(`已复制响应 (${text.length} 字符)`);
           });
+          break;
+        case 'ctx-create-mock':
+          if (ctx.mockRuleId) openMockStudioForRule(ctx.mockRuleId);
+          else if (session) loadDetailThen(session.id, (full) => openMockStudio(full));
           break;
         case 'ctx-toggle-star':
           dispatch({ type: 'pref/toggleStar', id: ctx.id });
@@ -2847,6 +3006,7 @@
       }
       const isStarred = state.starred?.has(session.id);
       const requestUrl = `${session.scheme}://${session.host}:${session.port}${session.path}`;
+      const mockInfo = sessionMockInfo(session);
 
       els.detailPane.innerHTML = `
         <div class="detail-header">
@@ -2860,12 +3020,16 @@
           <div class="path" title="${escapeHtml(requestUrl)}">
             <code class="detail-url-text"><span class="path-prefix">${escapeHtml(session.scheme)}://${escapeHtml(session.host)}:${session.port}</span>${escapeHtml(session.path)}</code>
           </div>
+          ${mockInfo ? `<div class="ec-mock-hit-banner"><strong>MOCK</strong><span>由规则“${escapeHtml(mockInfo.name)}”生成</span><button data-detail-act="edit-mock" type="button">编辑该规则 →</button></div>` : ''}
           <div class="ec-detail-actions">
             <button class="ec-btn primary" data-detail-act="copy-curl">
               <svg class="ic"><use href="#ic-terminal"/></svg> 复制 cURL
             </button>
             <button class="ec-btn" data-detail-act="copy-url">
               <svg class="ic"><use href="#ic-link"/></svg> 复制 URL
+            </button>
+            <button class="ec-btn" data-detail-act="mock" title="使用本次请求与响应创建 Mock 规则">
+              <svg class="ic"><use href="#ic-code"/></svg> 创建 Mock
             </button>
             <button class="ec-btn" data-detail-act="mute" title="屏蔽该 host 的全部请求">
               <svg class="ic"><use href="#ic-ban"/></svg> 屏蔽
@@ -3114,6 +3278,13 @@
           flashCopied(btn, '已复制 Session ID'); break;
         case 'mute':
           addMuteAndToast({ kind: 'host', pattern: session.host }, `屏蔽 ${session.host}`); break;
+        case 'mock':
+          openMockStudio(session); break;
+        case 'edit-mock': {
+          const info = sessionMockInfo(session);
+          if (info) openMockStudioForRule(info.id);
+          break;
+        }
         case 'star':
           dispatch({ type: 'pref/toggleStar', id: session.id });
           state.starred = getState().starred;
@@ -3137,6 +3308,7 @@
 
     function showMoreMenu(btn, session) {
       const items = [[
+        { icon: 'ic-code',          label: '用本次响应创建 Mock', act: 'more-create-mock' },
         { icon: 'ic-clipboard',     label: '复制响应',        act: 'more-copy-resp' },
         { icon: 'ic-terminal',      label: '复制为 cURL（含 -k）', act: 'more-copy-curl-k' },
         { icon: 'ic-terminal',      label: '复制为 HTTPie',    act: 'more-copy-httpie' },
@@ -3155,6 +3327,8 @@
       if (!s) return;
       const url = `${s.scheme}://${s.host}:${s.port}${s.path}`;
       switch (act) {
+        case 'more-create-mock':
+          openMockStudio(s); break;
         case 'more-copy-resp':
           copyText(s.response_body_preview?.text ?? '');
           showToast(`已复制响应 (${s.response_body_preview?.text?.length ?? 0} 字符)`); break;
@@ -3820,6 +3994,401 @@
     });
     // ===== end mute drawer ========================================
 
+    // ===== mock studio ============================================
+    const mockDrawer = document.getElementById('mock-drawer');
+    const mockList = document.getElementById('mock-rule-list');
+    const mockEditor = document.getElementById('mock-editor');
+    const mockState = { rules: [], selectedId: null, draft: null, isNew: false, loading: false };
+
+    document.getElementById('mock-rules-btn').addEventListener('click', () => openMockStudio());
+    document.getElementById('mock-close-btn').addEventListener('click', closeMockStudio);
+    document.getElementById('mock-new-btn').addEventListener('click', () => beginNewMock());
+
+    async function openMockStudio(session = null) {
+      document.getElementById('adv-filter-drawer').dataset.open = 'false';
+      document.getElementById('mute-drawer').dataset.open = 'false';
+      mockDrawer.dataset.open = 'true';
+      await fetchMockRules();
+      if (session) {
+        beginNewMock(createMockDraftFromSession(session));
+      } else if (mockState.selectedId) {
+        selectMockRule(mockState.selectedId);
+      } else if (mockState.rules.length) {
+        selectMockRule(mockState.rules[0].id);
+      } else {
+        beginNewMock();
+      }
+    }
+
+    async function openMockStudioForRule(id) {
+      mockDrawer.dataset.open = 'true';
+      await fetchMockRules();
+      if (mockState.rules.some(rule => rule.id === id)) selectMockRule(id);
+      else showToast('对应的 Mock 规则已不存在');
+    }
+
+    function closeMockStudio() {
+      mockDrawer.dataset.open = 'false';
+    }
+
+    async function fetchMockRules(silent = false) {
+      if (mockState.loading) return;
+      mockState.loading = true;
+      if (!silent) mockList.innerHTML = '<div class="mock-empty">正在读取规则…</div>';
+      try {
+        const response = await fetch('/__easy_charles_api/mocks', { cache: 'no-store' });
+        if (!response.ok) throw new Error(await response.text());
+        const payload = await response.json();
+        mockState.rules = payload.rules ?? [];
+        updateMockCounts(payload.active_count);
+        if (mockState.selectedId && !mockState.rules.some(rule => rule.id === mockState.selectedId)) {
+          mockState.selectedId = null;
+          mockState.draft = null;
+        }
+        paintMockList();
+      } catch (error) {
+        if (!silent) mockList.innerHTML = `<div class="mock-empty">规则加载失败<br>${escapeHtml(error.message)}</div>`;
+        showToast(`Mock 规则加载失败: ${error.message}`);
+      } finally {
+        mockState.loading = false;
+      }
+    }
+
+    function updateMockCounts(activeCount = null) {
+      const active = activeCount ?? mockState.rules.filter(rule => rule.enabled).length;
+      document.getElementById('mock-count').textContent = String(active);
+      document.getElementById('mock-active-count').textContent = `${active} 条已启用`;
+    }
+
+    function paintMockList() {
+      updateMockCounts();
+      if (!mockState.rules.length) {
+        mockList.innerHTML = `
+          <div class="mock-empty">
+            <div class="glyph"><svg class="ic"><use href="#ic-code"/></svg></div>
+            还没有 Mock 规则<br>点击“新建规则”，或从任意会话详情一键创建。
+          </div>`;
+        return;
+      }
+      mockList.innerHTML = mockState.rules.map((rule, index) => {
+        const match = rule.match ?? {};
+        const method = match.method || '*';
+        const target = `${match.scheme || '*'}://${match.host || '*'}${match.path || '/*'}`;
+        return `
+          <article class="mock-rule-card" data-id="${escapeHtml(rule.id)}" data-selected="${rule.id === mockState.selectedId}" data-enabled="${rule.enabled}">
+            <span class="mock-priority">${index + 1}</span>
+            <div class="mock-card-main">
+              <div class="mock-card-name" title="${escapeHtml(rule.name)}">${escapeHtml(rule.name)}</div>
+              <div class="mock-card-match">${escapeHtml(method)} ${escapeHtml(target)}</div>
+              <div class="mock-card-meta">
+                <span class="mock-status-chip">HTTP ${rule.response?.status ?? 200}</span>
+                ${rule.response?.delay_ms ? `<span class="mock-delay-chip">+${rule.response.delay_ms}ms</span>` : ''}
+              </div>
+            </div>
+            <div class="mock-card-tools">
+              <button class="mock-mini-btn" data-mock-act="up" title="提高优先级" ${index === 0 ? 'disabled' : ''}>↑</button>
+              <button class="mock-mini-btn" data-mock-act="down" title="降低优先级" ${index === mockState.rules.length - 1 ? 'disabled' : ''}>↓</button>
+              <button class="mock-switch" data-mock-act="toggle" role="switch" aria-checked="${rule.enabled}" aria-label="${rule.enabled ? '停用' : '启用'}规则" title="${rule.enabled ? '停用' : '启用'}规则"></button>
+              <button class="mock-mini-btn mock-danger" data-mock-act="delete" title="删除规则"><svg class="ic"><use href="#ic-trash"/></svg></button>
+            </div>
+          </article>`;
+      }).join('');
+    }
+
+    mockList.addEventListener('click', async (event) => {
+      const card = event.target.closest('.mock-rule-card');
+      if (!card) return;
+      const action = event.target.closest('[data-mock-act]')?.dataset.mockAct;
+      if (!action) { selectMockRule(card.dataset.id); return; }
+      event.stopPropagation();
+      if (action === 'delete') await deleteMockRule(card.dataset.id);
+      if (action === 'up') await moveMockRule(card.dataset.id, -1);
+      if (action === 'down') await moveMockRule(card.dataset.id, 1);
+      if (action === 'toggle') {
+        const rule = mockState.rules.find(item => item.id === card.dataset.id);
+        if (!rule) return;
+        const next = structuredCloneSafe(rule);
+        next.enabled = !rule.enabled;
+        await persistMockRule(next, false);
+      }
+    });
+
+    function selectMockRule(id) {
+      const rule = mockState.rules.find(item => item.id === id);
+      if (!rule) return;
+      mockState.selectedId = id;
+      mockState.draft = structuredCloneSafe(rule);
+      mockState.isNew = false;
+      paintMockList();
+      paintMockEditor();
+    }
+
+    function beginNewMock(seed = null) {
+      mockState.selectedId = null;
+      mockState.draft = seed ?? emptyMockDraft();
+      mockState.isNew = true;
+      paintMockList();
+      paintMockEditor();
+      requestAnimationFrame(() => document.getElementById('mock-name')?.select());
+    }
+
+    function emptyMockDraft() {
+      return {
+        id: makeId('mock'),
+        name: '新 Mock 规则',
+        enabled: true,
+        match: { scheme: 'https', method: 'GET', host: '', port: 443, path: '/*', query: null, headers: {} },
+        response: { status: 200, headers: { 'Content-Type': 'application/json; charset=utf-8' }, json: { ok: true }, body: null, delay_ms: 0 }
+      };
+    }
+
+    function createMockDraftFromSession(session) {
+      const rawPath = String(session.path || '/');
+      const queryIndex = rawPath.indexOf('?');
+      const path = queryIndex >= 0 ? rawPath.slice(0, queryIndex) : rawPath;
+      const query = queryIndex >= 0 ? rawPath.slice(queryIndex + 1) : '';
+      const contentType = responseContentType(session);
+      const headers = {};
+      if (contentType) headers['Content-Type'] = contentType;
+      const preview = session.response_body_preview ?? {};
+      let json = null;
+      let body = null;
+      if (!preview.is_binary && preview.text) {
+        const text = preview.text;
+        if (contentType.includes('json') || /^[\s]*[\[{]/.test(text)) {
+          try { json = JSON.parse(text); } catch (_) { body = text; }
+        } else {
+          body = text;
+        }
+      }
+      return {
+        id: makeId('mock'),
+        name: `${session.method} ${session.host}${path}`.slice(0, 90),
+        enabled: true,
+        match: {
+          scheme: session.scheme,
+          method: session.method,
+          host: session.host,
+          port: session.port,
+          path: path || '/',
+          query: query || null,
+          headers: {}
+        },
+        response: {
+          status: session.status_code ?? 200,
+          headers,
+          json,
+          body,
+          delay_ms: 0
+        }
+      };
+    }
+
+    function paintMockEditor() {
+      const rule = mockState.draft;
+      if (!rule) {
+        mockEditor.innerHTML = '<div class="mock-editor-empty">选择左侧规则进行编辑</div>';
+        return;
+      }
+      const match = rule.match ?? {};
+      const response = rule.response ?? {};
+      const bodyMode = response.json != null ? 'json' : response.body != null ? 'text' : 'empty';
+      const bodyText = bodyMode === 'json' ? JSON.stringify(response.json, null, 2) : (response.body ?? '');
+      mockEditor.innerHTML = `
+        <form class="mock-form" id="mock-form">
+          <div class="mock-form-head">
+            <label class="mock-toggle" title="规则启用状态"><input id="mock-enabled" type="checkbox" aria-label="启用规则" ${rule.enabled ? 'checked' : ''}><span></span></label>
+            <input id="mock-name" type="text" value="${escapeHtml(rule.name)}" aria-label="规则名称" required>
+            <span class="muted" style="font-size:10px">${mockState.isNew ? '未保存' : '已持久化'}</span>
+          </div>
+          <div class="mock-form-body">
+            <section class="mock-section">
+              <div class="mock-section-title"><span>Request match</span><code>* 与 ? 支持通配</code></div>
+              <div class="mock-fields">
+                <label class="mock-field span-2"><span>协议</span><select id="mock-scheme"><option value="">任意</option><option value="http" ${match.scheme === 'http' ? 'selected' : ''}>HTTP</option><option value="https" ${match.scheme === 'https' ? 'selected' : ''}>HTTPS</option></select></label>
+                <label class="mock-field span-2"><span>方法</span><select id="mock-method">${['', 'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'].map(value => `<option value="${value}" ${match.method === value ? 'selected' : ''}>${value || '任意'}</option>`).join('')}</select></label>
+                <label class="mock-field span-2"><span>端口</span><input id="mock-port" type="number" min="1" max="65535" value="${match.port ?? ''}" placeholder="任意"></label>
+                <label class="mock-field span-6"><span>Host</span><input id="mock-host" type="text" value="${escapeHtml(match.host ?? '')}" placeholder="api.example.com 或 *.example.com"></label>
+                <label class="mock-field span-8"><span>Path</span><input id="mock-path" type="text" value="${escapeHtml(match.path ?? '')}" placeholder="/v1/users/*"></label>
+                <label class="mock-field span-4"><span>Query</span><input id="mock-query" type="text" value="${escapeHtml(match.query ?? '')}" placeholder="source=*&page=?"></label>
+                <label class="mock-field span-12"><span>请求 Header 条件（每行一个 Name: value，可留空）</span><textarea id="mock-match-headers" placeholder="X-App-Flavour: debug-*">${escapeHtml(headersToLines(match.headers))}</textarea></label>
+              </div>
+              <div class="mock-request-preview"><b id="mock-preview-method">${escapeHtml(match.method || '*')}</b><span id="mock-preview-url">${escapeHtml(mockMatchUrl(match))}</span></div>
+            </section>
+            <section class="mock-section">
+              <div class="mock-section-title"><span>Response</span><code>命中后直接返回，不访问上游</code></div>
+              <div class="mock-fields">
+                <label class="mock-field span-3"><span>状态码</span><input id="mock-status" type="number" min="200" max="599" value="${response.status ?? 200}" required></label>
+                <label class="mock-field span-3"><span>延迟（ms）</span><input id="mock-delay" type="number" min="0" value="${response.delay_ms ?? 0}"></label>
+                <label class="mock-field span-6"><span>内容类型</span><select id="mock-body-mode"><option value="json" ${bodyMode === 'json' ? 'selected' : ''}>JSON</option><option value="text" ${bodyMode === 'text' ? 'selected' : ''}>文本</option><option value="empty" ${bodyMode === 'empty' ? 'selected' : ''}>空响应</option></select></label>
+                <label class="mock-field span-12"><span>响应 Headers（每行一个 Name: value）</span><textarea id="mock-response-headers" placeholder="Content-Type: application/json; charset=utf-8">${escapeHtml(headersToLines(response.headers))}</textarea></label>
+                <label class="mock-field span-12"><span id="mock-body-label">${bodyMode === 'json' ? 'JSON 内容' : bodyMode === 'text' ? '文本内容' : '响应内容'}</span><textarea class="mock-body-editor" id="mock-body" ${bodyMode === 'empty' ? 'disabled' : ''}>${escapeHtml(bodyText)}</textarea></label>
+              </div>
+            </section>
+          </div>
+          <div class="mock-form-actions">
+            ${mockState.isNew ? '' : '<button class="ec-btn" id="mock-duplicate-btn" type="button">复制为新规则</button>'}
+            <button class="ec-btn" id="mock-reset-btn" type="button">撤销修改</button>
+            <button class="ec-btn mock-save-btn" id="mock-save-btn" type="submit">${mockState.isNew ? '创建并启用' : '保存并立即生效'}</button>
+          </div>
+        </form>`;
+
+      const form = document.getElementById('mock-form');
+      form.addEventListener('submit', saveMockEditor);
+      form.addEventListener('input', updateMockEditorPreview);
+      form.addEventListener('change', (event) => {
+        if (event.target.id === 'mock-body-mode') updateMockBodyMode();
+        updateMockEditorPreview();
+      });
+      document.getElementById('mock-reset-btn').addEventListener('click', () => {
+        if (mockState.isNew) beginNewMock(); else selectMockRule(mockState.selectedId);
+      });
+      document.getElementById('mock-duplicate-btn')?.addEventListener('click', () => {
+        const duplicate = readMockForm();
+        duplicate.id = makeId('mock');
+        duplicate.name = `${duplicate.name}（副本）`;
+        beginNewMock(duplicate);
+      });
+    }
+
+    function updateMockBodyMode() {
+      const mode = document.getElementById('mock-body-mode').value;
+      const body = document.getElementById('mock-body');
+      body.disabled = mode === 'empty';
+      if (mode === 'json' && !body.value.trim()) body.value = '{\n  "ok": true\n}';
+      document.getElementById('mock-body-label').textContent = mode === 'json' ? 'JSON 内容' : mode === 'text' ? '文本内容' : '响应内容';
+    }
+
+    function updateMockEditorPreview() {
+      const method = document.getElementById('mock-method')?.value || '*';
+      const scheme = document.getElementById('mock-scheme')?.value || '*';
+      const host = document.getElementById('mock-host')?.value || '*';
+      const port = document.getElementById('mock-port')?.value;
+      const path = document.getElementById('mock-path')?.value || '/*';
+      const query = document.getElementById('mock-query')?.value;
+      document.getElementById('mock-preview-method').textContent = method;
+      document.getElementById('mock-preview-url').textContent = `${scheme}://${host}${port ? `:${port}` : ''}${path}${query ? `?${query}` : ''}`;
+    }
+
+    async function saveMockEditor(event) {
+      event.preventDefault();
+      let rule;
+      try { rule = readMockForm(); }
+      catch (error) { showToast(error.message); return; }
+      await persistMockRule(rule, mockState.isNew);
+    }
+
+    function readMockForm() {
+      const mode = document.getElementById('mock-body-mode').value;
+      const bodyText = document.getElementById('mock-body').value;
+      const response = {
+        status: Number(document.getElementById('mock-status').value || 200),
+        delay_ms: Number(document.getElementById('mock-delay').value || 0),
+        headers: linesToHeaders(document.getElementById('mock-response-headers').value),
+        body: null,
+        json: null
+      };
+      if (mode === 'json') {
+        try { response.json = JSON.parse(bodyText || 'null'); }
+        catch (error) { throw new Error(`JSON 内容格式错误: ${error.message}`); }
+      } else if (mode === 'text') {
+        response.body = bodyText;
+      }
+      const portText = document.getElementById('mock-port').value.trim();
+      return {
+        id: mockState.draft?.id || makeId('mock'),
+        name: document.getElementById('mock-name').value.trim() || '未命名 Mock',
+        enabled: document.getElementById('mock-enabled').checked,
+        match: {
+          scheme: document.getElementById('mock-scheme').value || null,
+          method: document.getElementById('mock-method').value || null,
+          host: document.getElementById('mock-host').value.trim() || null,
+          port: portText ? Number(portText) : null,
+          path: document.getElementById('mock-path').value.trim() || null,
+          query: document.getElementById('mock-query').value.trim() || null,
+          headers: linesToHeaders(document.getElementById('mock-match-headers').value)
+        },
+        response
+      };
+    }
+
+    async function persistMockRule(rule, create) {
+      const url = create ? '/__easy_charles_api/mocks' : `/__easy_charles_api/mocks/${encodeURIComponent(rule.id)}`;
+      try {
+        const response = await fetch(url, {
+          method: create ? 'POST' : 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(rule)
+        });
+        if (!response.ok) throw new Error(await response.text());
+        const saved = await response.json();
+        await fetchMockRules(true);
+        selectMockRule(saved.id);
+        showToast(create ? 'Mock 规则已创建并立即生效' : 'Mock 规则已保存并立即生效');
+      } catch (error) {
+        showToast(`保存失败: ${error.message}`);
+        paintMockList();
+      }
+    }
+
+    async function deleteMockRule(id) {
+      const rule = mockState.rules.find(item => item.id === id);
+      if (!rule || !window.confirm(`删除 Mock 规则“${rule.name}”？`)) return;
+      try {
+        const response = await fetch(`/__easy_charles_api/mocks/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        if (!response.ok) throw new Error(await response.text());
+        if (mockState.selectedId === id) { mockState.selectedId = null; mockState.draft = null; }
+        await fetchMockRules(true);
+        if (mockState.rules.length) selectMockRule(mockState.rules[0].id); else beginNewMock();
+        showToast('Mock 规则已删除');
+      } catch (error) { showToast(`删除失败: ${error.message}`); }
+    }
+
+    async function moveMockRule(id, delta) {
+      const ids = mockState.rules.map(rule => rule.id);
+      const index = ids.indexOf(id);
+      const nextIndex = index + delta;
+      if (index < 0 || nextIndex < 0 || nextIndex >= ids.length) return;
+      [ids[index], ids[nextIndex]] = [ids[nextIndex], ids[index]];
+      try {
+        const response = await fetch('/__easy_charles_api/mocks/reorder', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids })
+        });
+        if (!response.ok) throw new Error(await response.text());
+        await fetchMockRules(true);
+        showToast('Mock 优先级已调整');
+      } catch (error) { showToast(`排序失败: ${error.message}`); }
+    }
+
+    function headersToLines(headers = {}) {
+      return Object.entries(headers ?? {}).map(([name, value]) => `${name}: ${value}`).join('\n');
+    }
+
+    function linesToHeaders(text) {
+      const headers = {};
+      for (const [index, raw] of String(text || '').split('\n').entries()) {
+        const line = raw.trim();
+        if (!line) continue;
+        const colon = line.indexOf(':');
+        if (colon <= 0) throw new Error(`Header 第 ${index + 1} 行缺少冒号`);
+        headers[line.slice(0, colon).trim()] = line.slice(colon + 1).trim();
+      }
+      return headers;
+    }
+
+    function mockMatchUrl(match = {}) {
+      return `${match.scheme || '*'}://${match.host || '*'}${match.port ? `:${match.port}` : ''}${match.path || '/*'}${match.query ? `?${match.query}` : ''}`;
+    }
+
+    function structuredCloneSafe(value) {
+      return globalThis.structuredClone ? structuredClone(value) : JSON.parse(JSON.stringify(value));
+    }
+
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && mockDrawer.dataset.open === 'true') closeMockStudio();
+    });
+    // ===== end mock studio ========================================
+
     // ===== clear menu (split-button dropdown) ====================
     document.getElementById('clear-all-btn').addEventListener('click', (e) => {
       e.stopPropagation();
@@ -3983,6 +4552,7 @@
     applyDetailVisibility();
     paintQuickFilters();
     updateMuteCount();
+    fetchMockRules(true);
     // /status changes rarely; fetch once at boot, refresh only when
     // hero is visible (every 30s instead of 5s — SSE doesn't carry it
     // because it's mostly static config).
