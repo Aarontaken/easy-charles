@@ -143,7 +143,7 @@ fn encode_proxy_event(event: &ProxyEvent) -> Bytes {
             }))
             .unwrap_or_else(|_| "{}".into());
             ("ws-message", payload)
-        },
+        }
         ProxyEvent::WsConnectionClosed { session_id } => {
             let payload = serde_json::to_string(&serde_json::json!({
                 "session_id": session_id,

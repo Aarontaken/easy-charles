@@ -3,6 +3,13 @@ name = "easy-charles-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+description = "Android-first HTTP/HTTPS debugging proxy with an embedded WebUI"
+homepage = "https://github.com/Aarontaken/easy-charles"
+readme = "../../README.md"
+
+[package.metadata.dist]
+formula = "easy-charles"
 
 [[bin]]
 name = "ec"

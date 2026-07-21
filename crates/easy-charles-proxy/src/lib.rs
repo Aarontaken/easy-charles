@@ -15,7 +15,6 @@
 //! The remaining modules ([`util`], [`addr`], [`time`]) are pure helpers
 //! that are unit tested in isolation.
 
-mod websocket;
 pub mod addr;
 mod cert;
 mod clients;
@@ -31,6 +30,7 @@ mod time;
 mod upstream;
 mod util;
 mod web;
+mod websocket;
 
 use bytes::Bytes;
 use http_body_util::combinators::BoxBody;

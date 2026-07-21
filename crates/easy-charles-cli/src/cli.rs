@@ -56,7 +56,7 @@ pub struct RunArgs {
 }
 
 #[derive(Debug, Parser)]
-#[command(name = "ec", about = "Phone-first HTTP capture proxy")]
+#[command(name = "ec", version, about = "Phone-first HTTP capture proxy")]
 #[command(args_conflicts_with_subcommands = true)]
 pub struct Cli {
     #[command(flatten)]

@@ -111,11 +111,7 @@ where
         (Method::PUT, _) if path.starts_with("/__easy_charles_api/mocks/") => {
             let id = path.trim_start_matches("/__easy_charles_api/mocks/");
             let body_bytes = request.into_body().collect().await?.to_bytes();
-            api::mocks_update(
-                runtime,
-                id,
-                std::str::from_utf8(&body_bytes).unwrap_or(""),
-            )
+            api::mocks_update(runtime, id, std::str::from_utf8(&body_bytes).unwrap_or(""))
         }
         (Method::DELETE, _) if path.starts_with("/__easy_charles_api/mocks/") => {
             let id = path.trim_start_matches("/__easy_charles_api/mocks/");
