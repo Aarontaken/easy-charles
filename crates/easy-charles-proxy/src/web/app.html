@@ -86,7 +86,7 @@
       background: var(--bg);
       font-size: 13px;
     }
-    .app { display: grid; grid-template-rows: 44px 36px 34px 1fr; height: 100vh; }
+    .app { display: grid; grid-template-rows: 44px 36px auto minmax(0, 1fr); height: 100vh; }
     .topbar {
       display: flex; align-items: center; gap: 10px;
       padding: 0 14px;
@@ -227,48 +227,168 @@
     .col-status[data-c="5"], .col-status[data-c="err"] { color: var(--err); }
     .col-device, .col-time, .col-dur, .col-size { color: var(--muted); }
 
-    .detail-pane { background: var(--surface-2); overflow: auto; min-width: 0; }
+    .detail-pane {
+      display: flex; flex-direction: column;
+      container-type: inline-size; container-name: detail-pane;
+      background:
+        linear-gradient(180deg, color-mix(in srgb, var(--accent) 3%, transparent), transparent 180px),
+        var(--surface-2);
+      overflow: hidden; min-width: 0;
+    }
     .detail-empty { padding: 40px 20px; text-align: center; color: var(--muted); }
-    .detail-header { position: relative; padding: 10px 14px; padding-right: 84px; border-bottom: 1px solid var(--border); background: var(--surface); }
-    .detail-header h2 { margin: 0; font-size: 14px; font-weight: 600; }
-    .detail-header .path { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--muted); margin-top: 3px; word-break: break-all; }
-    .detail-header .meta { display: flex; gap: 8px; align-items: center; margin-top: 6px; font-size: 11px; color: var(--muted); }
+    .detail-header {
+      position: relative; flex: none;
+      padding: 12px 14px 10px; padding-right: 44px;
+      border-bottom: 1px solid var(--border);
+      background: color-mix(in srgb, var(--surface) 96%, var(--accent-soft));
+      box-shadow: 0 1px 0 rgba(15,23,42,0.02);
+    }
+    .detail-title-row { display: flex; align-items: center; gap: 9px; min-width: 0; }
+    .detail-title-row h2 {
+      min-width: 0; margin: 0; overflow: hidden;
+      color: var(--text); font-size: 15px; font-weight: 700;
+      letter-spacing: -0.015em; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .detail-method {
+      flex: none; display: inline-grid; place-items: center;
+      min-width: 42px; height: 24px; padding: 0 7px;
+      border: 1px solid currentColor; border-radius: 7px;
+      background: var(--surface); color: var(--muted);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 10px; font-weight: 800; letter-spacing: .04em;
+    }
+    .detail-method[data-method="GET"] { color: var(--ok); background: color-mix(in srgb, var(--ok) 8%, var(--surface)); }
+    .detail-method[data-method="POST"] { color: var(--warn); background: color-mix(in srgb, var(--warn) 8%, var(--surface)); }
+    .detail-method[data-method="PUT"], .detail-method[data-method="PATCH"] { color: var(--info); background: color-mix(in srgb, var(--info) 8%, var(--surface)); }
+    .detail-method[data-method="DELETE"] { color: var(--err); background: color-mix(in srgb, var(--err) 8%, var(--surface)); }
+    .detail-header .path {
+      display: block; min-width: 0; min-height: 30px; max-height: 58px;
+      margin-top: 7px; padding: 6px 8px; overflow: hidden;
+      background: var(--surface-2); border: 1px solid var(--border-soft); border-radius: 8px;
+      color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 10px; line-height: 1.4;
+    }
+    .detail-url-text {
+      display: -webkit-box; overflow: hidden;
+      -webkit-box-orient: vertical; -webkit-line-clamp: 3;
+      white-space: normal; word-break: break-all;
+      cursor: text; user-select: text;
+    }
+    .detail-header .path .path-prefix { color: var(--accent); font-weight: 700; }
     .detail-header .session-id {
       max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       color: var(--text); background: var(--surface-2); border: 1px solid var(--border-soft);
       border-radius: 4px; padding: 1px 5px;
     }
-    .badge { padding: 2px 6px; border-radius: 6px; font-size: 11px; font-weight: 600; }
+    .badge { display: inline-flex; align-items: center; padding: 2px 7px; border-radius: 999px; font-size: 10px; font-weight: 750; }
     .badge.ok { background: rgba(22,163,74,0.12); color: var(--ok); }
     .badge.info { background: rgba(37,99,235,0.12); color: var(--info); }
     .badge.warn { background: rgba(234,88,12,0.12); color: var(--warn); }
     .badge.err { background: rgba(220,38,38,0.12); color: var(--err); }
     .badge.muted { background: var(--border-soft); color: var(--muted); }
-    .tabs { display: flex; gap: 0; padding: 0 14px; background: var(--surface); border-bottom: 1px solid var(--border); font-size: 12px; }
-    .tabs button { padding: 8px 12px; background: transparent; border: 0; color: var(--muted); cursor: pointer; border-bottom: 2px solid transparent; }
-    .tabs button[aria-selected="true"] { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
-    .tab-body { padding: 12px 14px; }
-    .kv { display: grid; grid-template-columns: 100px 1fr; gap: 6px 10px; font-size: 12px; }
+    .tabs {
+      display: flex; flex: none; gap: 4px; min-width: 0; padding: 7px 12px;
+      overflow-x: auto; scrollbar-width: none;
+      background: var(--surface); border-bottom: 1px solid var(--border); font-size: 11px;
+    }
+    .tabs::-webkit-scrollbar { display: none; }
+    .tabs button {
+      flex: none; padding: 6px 9px; background: transparent; border: 0; border-radius: 7px;
+      color: var(--muted); cursor: pointer; font: inherit; font-weight: 600;
+      transition: color var(--ec-dur-fast) var(--ec-ease), background var(--ec-dur-fast) var(--ec-ease);
+    }
+    .tabs button:hover { color: var(--text); background: var(--surface-2); }
+    .tabs button[aria-selected="true"] { color: var(--accent); background: var(--accent-soft); font-weight: 700; }
+    .tab-body { flex: 1; min-height: 0; padding: 14px; overflow: auto; }
+    .overview-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+    .overview-metric {
+      min-width: 0; padding: 11px;
+      background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+      box-shadow: 0 1px 2px rgba(15,23,42,.025);
+    }
+    .overview-metric .label { color: var(--muted); font-size: 10px; }
+    .overview-metric .value {
+      display: block; margin-top: 5px; overflow: hidden;
+      color: var(--text); font-size: 16px; font-weight: 750; letter-spacing: -.02em;
+      text-overflow: ellipsis; white-space: nowrap;
+    }
+    .detail-card {
+      margin-top: 10px; overflow: hidden;
+      background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+      box-shadow: 0 1px 2px rgba(15,23,42,.025);
+    }
+    .detail-card-title {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 9px 11px; border-bottom: 1px solid var(--border-soft);
+      color: var(--text); font-size: 11px; font-weight: 700;
+    }
+    .detail-card-title span { color: var(--muted); font-size: 10px; font-weight: 500; }
+    .kv { display: grid; grid-template-columns: minmax(88px, .34fr) minmax(0, 1fr); font-size: 11px; }
+    .kv > div { min-width: 0; padding: 7px 11px; border-bottom: 1px solid var(--border-soft); word-break: break-word; }
+    .kv > div:nth-last-child(-n+2) { border-bottom: 0; }
     .kv > div:nth-child(odd) { color: var(--muted); }
+    .kv > div:nth-child(even) { color: var(--text); }
+    .kv code { color: var(--text); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; }
+    .kv .full-url {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 10px; line-height: 1.55; word-break: break-all; user-select: text;
+    }
+    .kv .local-time { font-variant-numeric: tabular-nums; }
     .copy-btn {
       margin-top: 12px; padding: 5px 10px; border-radius: 6px;
       background: var(--surface); border: 1px solid var(--border);
       color: var(--text); font-size: 11px; cursor: pointer;
     }
     pre.code, .code-block {
-      margin: 0; padding: 10px 12px;
+      margin: 0; padding: 12px 14px;
       background: var(--code-bg); color: var(--code-fg);
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-size: 11px; line-height: 1.55;
-      border-radius: 8px;
+      border-radius: 10px;
       white-space: pre-wrap; word-break: break-word;
       border: 1px solid var(--border);
     }
-    .body-meta { font-size: 11px; color: var(--muted); margin-bottom: 6px; }
-    .headers-list { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; line-height: 1.7; }
-    .headers-list .name { color: var(--accent); }
-    .headers-list .value { color: var(--text); word-break: break-all; }
+    .body-meta {
+      display: inline-flex; align-items: center; margin-bottom: 8px; padding: 4px 7px;
+      background: var(--surface); border: 1px solid var(--border); border-radius: 999px;
+      color: var(--muted); font-size: 10px;
+    }
+    .headers-section {
+      overflow: hidden; background: var(--surface);
+      border: 1px solid var(--border); border-radius: 10px;
+      box-shadow: 0 1px 2px rgba(15,23,42,.025);
+    }
+    .headers-section + .headers-section { margin-top: 10px; }
+    .headers-title {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 9px 11px; border-bottom: 1px solid var(--border-soft);
+      color: var(--text); font-size: 11px; font-weight: 700;
+    }
+    .headers-count {
+      display: inline-grid; place-items: center; min-width: 20px; height: 18px; padding: 0 5px;
+      background: var(--surface-2); border: 1px solid var(--border-soft); border-radius: 999px;
+      color: var(--muted); font-size: 9px; font-weight: 600;
+    }
+    .headers-list { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; }
+    .header-row { display: grid; grid-template-columns: minmax(92px, .38fr) minmax(0, 1fr); }
+    .header-row + .header-row { border-top: 1px solid var(--border-soft); }
+    .header-row .name, .header-row .value { min-width: 0; padding: 7px 10px; line-height: 1.45; }
+    .header-row .name { color: var(--accent); background: color-mix(in srgb, var(--accent-soft) 42%, transparent); word-break: break-word; }
+    .header-row .value { color: var(--text); word-break: break-all; }
+    .headers-empty { padding: 16px 11px; color: var(--muted); font-size: 11px; text-align: center; }
+    .timing-total { padding: 14px; }
+    .timing-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .timing-row strong { font-size: 18px; letter-spacing: -.02em; }
+    .timing-track { height: 7px; margin-top: 12px; overflow: hidden; background: var(--surface-2); border-radius: 999px; }
+    .timing-track span { display: block; width: 100%; height: 100%; background: linear-gradient(90deg, var(--accent), color-mix(in srgb, var(--accent) 45%, var(--ok))); border-radius: inherit; }
+    .detail-note { margin-top: 10px; padding: 10px 11px; background: var(--accent-soft); border: 1px solid color-mix(in srgb, var(--accent) 18%, transparent); border-radius: 9px; color: var(--muted); font-size: 11px; line-height: 1.55; }
+
+    @media (max-width: 1050px) { .overview-grid { grid-template-columns: 1fr; } }
+    @container detail-pane (max-width: 460px) {
+      .detail-header { padding-left: 12px; padding-bottom: 10px; }
+      .overview-grid { grid-template-columns: 1fr; }
+    }
 
     .hero-wrap {
       position: relative; width: 100%; height: 100%; min-height: 0;
@@ -506,31 +626,83 @@
 
     /* ====== detail header actions (task 12) ====== */
     .ec-detail-actions {
-      display: flex; align-items: center; gap: var(--ec-sp-2);
-      margin-top: var(--ec-sp-3); flex-wrap: wrap;
+      display: flex; align-items: center; gap: 6px;
+      margin-top: 8px; padding-top: 8px; flex-wrap: wrap;
+      border-top: 1px solid var(--border-soft);
     }
-    .ec-meta-time { font-size: 11px; color: var(--muted); }
+    .ec-detail-actions .ec-btn { height: 26px; padding: 0 8px; font-size: 11px; }
     .ec-detail-collapse {
-      position: absolute; top: 10px; right: 14px;
-      height: 24px; padding: 0 8px;
-      font-size: 12px;
+      position: absolute; top: 10px; right: 10px;
+      width: 28px; height: 28px; padding: 0; justify-content: center;
+      color: var(--muted); font-size: 0;
     }
+    .ec-detail-collapse .ic { width: 13px; height: 13px; }
     /* ====== end task 12 ====== */
 
     /* ====== json tree (task 13) ====== */
     .ec-json-toolbar {
-      display: flex; align-items: center; gap: var(--ec-sp-2);
-      padding: var(--ec-sp-2) 0; flex-wrap: wrap;
+      display: grid; gap: 8px;
+      margin-bottom: 8px; padding: 9px;
+      background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+      box-shadow: 0 1px 2px rgba(15,23,42,.025);
+    }
+    .ec-json-toolbar-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .ec-json-view-switch {
+      flex: none; display: inline-flex; gap: 2px; padding: 3px;
+      background: var(--surface-2); border: 1px solid var(--border-soft); border-radius: 8px;
+    }
+    .ec-json-view-switch button {
+      height: 26px; padding: 0 10px;
+      background: transparent; border: 1px solid transparent; border-radius: 6px;
+      color: var(--muted); cursor: pointer; font: inherit; font-size: 11px; font-weight: 650;
+      transition: color var(--ec-dur-fast) var(--ec-ease), background var(--ec-dur-fast) var(--ec-ease), border-color var(--ec-dur-fast) var(--ec-ease);
+    }
+    .ec-json-view-switch button:hover { color: var(--text); }
+    .ec-json-view-switch button[aria-pressed="true"] {
+      background: var(--surface); border-color: var(--border); color: var(--accent);
+      box-shadow: 0 1px 2px rgba(15,23,42,.06);
+    }
+    .ec-json-actions { display: flex; align-items: center; justify-content: flex-end; gap: 3px; min-width: 0; margin-left: auto; }
+    .ec-json-tool-btn {
+      display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 8px;
+      background: transparent; border: 1px solid transparent; border-radius: 7px;
+      color: var(--muted); cursor: pointer; font: inherit; font-size: 10px; white-space: nowrap;
+      transition: color var(--ec-dur-fast) var(--ec-ease), background var(--ec-dur-fast) var(--ec-ease), border-color var(--ec-dur-fast) var(--ec-ease);
+    }
+    .ec-json-tool-btn:hover { background: var(--surface-2); border-color: var(--border-soft); color: var(--text); }
+    .ec-json-tool-btn.copy { background: var(--accent-soft); color: var(--accent); }
+    .ec-json-tool-btn.copy:hover { border-color: color-mix(in srgb, var(--accent) 30%, transparent); }
+    .ec-json-tool-btn .ic { width: 12px; height: 12px; }
+    .ec-json-search-wrap { position: relative; display: block; min-width: 0; }
+    .ec-json-search-wrap > .ic {
+      position: absolute; left: 10px; top: 50%; z-index: 1;
+      width: 13px; height: 13px; color: var(--muted); transform: translateY(-50%); pointer-events: none;
     }
     .ec-json-toolbar .ec-json-search {
-      flex: 1; min-width: 120px; height: 26px; padding: 0 8px;
-      border: 1px solid var(--border); border-radius: 6px;
-      background: var(--surface); color: var(--text); font: inherit; font-size: 12px;
+      width: 100%; height: 32px; padding: 0 64px 0 31px;
+      border: 1px solid var(--border); border-radius: 8px; outline: 0;
+      background: var(--surface-2); color: var(--text); font: inherit; font-size: 11px;
+      transition: border-color var(--ec-dur-fast) var(--ec-ease), box-shadow var(--ec-dur-fast) var(--ec-ease), background var(--ec-dur-fast) var(--ec-ease);
+    }
+    .ec-json-toolbar .ec-json-search:focus {
+      background: var(--surface); border-color: var(--accent);
+      box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
+    }
+    .ec-json-search-count {
+      position: absolute; right: 9px; top: 50%; transform: translateY(-50%);
+      padding: 2px 6px; background: var(--surface); border: 1px solid var(--border-soft); border-radius: 999px;
+      font-size: 9px; white-space: nowrap;
     }
     .ec-json-banner {
-      padding: 6px 10px; margin-bottom: 8px;
+      padding: 8px 10px; margin-bottom: 8px;
       background: var(--accent-soft); color: var(--accent);
-      border-left: 3px solid var(--accent); border-radius: 4px; font-size: 11px;
+      border: 1px solid color-mix(in srgb, var(--accent) 16%, transparent); border-radius: 8px;
+      font-size: 10px; line-height: 1.5;
+    }
+    @container detail-pane (max-width: 430px) {
+      .ec-json-toolbar-row { align-items: stretch; flex-direction: column; }
+      .ec-json-view-switch { align-self: flex-start; }
+      .ec-json-actions { width: 100%; margin-left: 0; justify-content: flex-start; flex-wrap: wrap; }
     }
     .ec-json-tree {
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -645,10 +817,10 @@
       height: 26px;
     }
     .toolbar-row2 {
-      display: flex; align-items: center; gap: 8px;
+      display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
       padding: 4px 14px;
       background: var(--surface); border-bottom: 1px solid var(--border);
-      overflow-x: auto;
+      min-width: 0; overflow: visible;
     }
     .quick-group {
       display: inline-flex; align-items: center; gap: 4px;
@@ -724,11 +896,11 @@
     }
     .ec-follow-chip[hidden] { display: none; }
     /* ====== end task 20 ====== */
-    .ws-timeline { display: flex; flex-direction: column; height: 100%; overflow: hidden; }
+    .ws-timeline { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow: hidden; }
     .ws-search-bar { display: flex; gap: 8px; padding: 10px 14px; background: var(--surface-2); border-bottom: 1px solid var(--border); }
     .ws-search-bar input { flex: 1; }
     .ws-search-bar select { width: 160px; }
-    .ws-info { padding: 12px 14px; overflow: auto; }
+    .ws-info { flex: 1; min-height: 0; padding: 14px; overflow: auto; }
     .ws-messages { flex: 1; overflow-y: auto; padding: 10px 14px; display: flex; flex-direction: column; gap: 4px; }
     .ws-msg { border: 1px solid var(--border-soft); border-radius: 6px; padding: 8px 10px; background: var(--surface); }
     .ws-msg.ws-dir-up { border-left: 3px solid var(--accent); }
@@ -1337,15 +1509,22 @@
       container.dataset.jsonTreeMode = 'tree';
       container.innerHTML = `
         <div class="ec-json-toolbar">
-          <div class="seg">
-            <button data-jact="view-tree" aria-pressed="true">树形</button>
-            <button data-jact="view-raw" aria-pressed="false">原始</button>
+          <div class="ec-json-toolbar-row">
+            <div class="ec-json-view-switch" role="group" aria-label="JSON 查看方式">
+              <button data-jact="view-tree" aria-pressed="true" type="button">树形</button>
+              <button data-jact="view-raw" aria-pressed="false" type="button">原始</button>
+            </div>
+            <div class="ec-json-actions" role="group" aria-label="JSON 操作">
+              <button class="ec-json-tool-btn" data-jact="expand" type="button" title="展开所有节点"><svg class="ic"><use href="#ic-expand"/></svg> 全展开</button>
+              <button class="ec-json-tool-btn" data-jact="collapse" type="button" title="收起所有节点"><svg class="ic"><use href="#ic-collapse"/></svg> 全收起</button>
+              <button class="ec-json-tool-btn copy" data-jact="copy-all" type="button"><svg class="ic"><use href="#ic-clipboard"/></svg> 复制全部 JSON</button>
+            </div>
           </div>
-          <button class="ec-btn" data-jact="expand"><svg class="ic"><use href="#ic-expand"/></svg> 全展开</button>
-          <button class="ec-btn" data-jact="collapse"><svg class="ic"><use href="#ic-collapse"/></svg> 全收起</button>
-          <button class="ec-btn" data-jact="copy-all"><svg class="ic"><use href="#ic-clipboard"/></svg> 复制全部 JSON</button>
-          <input class="ec-json-search" placeholder="在体内搜索...">
-          <span class="ec-json-search-count muted" hidden>0 / 0</span>
+          <label class="ec-json-search-wrap">
+            <svg class="ic"><use href="#ic-search"/></svg>
+            <input class="ec-json-search" aria-label="搜索 JSON" placeholder="搜索键名、值或路径...">
+            <span class="ec-json-search-count muted" hidden>0 / 0</span>
+          </label>
         </div>
         ${nodes.length > 200 ? `<div class="ec-json-banner muted">数据量较大（${nodes.filter(n => n.type !== 'object-end' && n.type !== 'array-end').length} 节点），已默认折叠超出 2 层。点击"全展开"查看全部。</div>` : ''}
         <div class="ec-json-tree" id="ec-json-tree"></div>
@@ -1501,7 +1680,9 @@
       container.innerHTML = `
         <div class="ec-json-banner muted">${message}</div>
         <div class="ec-json-toolbar">
-          <button class="ec-btn" data-jact="copy-all"><svg class="ic"><use href="#ic-clipboard"/></svg> 复制 JSON preview</button>
+          <div class="ec-json-actions">
+            <button class="ec-json-tool-btn copy" data-jact="copy-all" type="button"><svg class="ic"><use href="#ic-clipboard"/></svg> 复制 JSON preview</button>
+          </div>
         </div>
         <pre class="code">${escapeHtml(truncateMiddle(rawText, MAX_JSON_RAW_INLINE))}</pre>
       `;
@@ -2244,6 +2425,13 @@
     function fmtTime(iso) {
       try { return new Date(iso).toLocaleTimeString("zh-CN", { hour12: false }); } catch { return iso || ""; }
     }
+    function fmtDateTime(iso) {
+      if (!iso) return "-";
+      const date = new Date(iso);
+      if (Number.isNaN(date.getTime())) return iso;
+      const pad = (value) => String(value).padStart(2, "0");
+      return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+    }
     function fmtDur(ms) {
       if (typeof ms !== "number") return "-";
       if (ms >= 1000) return `${(ms/1000).toFixed(1)}s`;
@@ -2634,29 +2822,20 @@
       if (session.ws_messages || session.scheme === 'ws' || session.scheme === 'wss') {
         renderWsDetail(session); return;
       }
-      const ip = ipFromAddr(session.client_addr);
-      const { primary } = deviceLabel(ip);
-      const sb = statusBucket(session);
       const isStarred = state.starred?.has(session.id);
-      const statusBadge = session.error
-        ? `<span class="badge err">ERR</span>`
-        : (session.status_code != null
-            ? `<span class="badge ${sb === "2" ? "ok" : sb === "3" ? "info" : sb === "4" ? "warn" : sb === "5" ? "err" : "muted"}">${session.status_code}</span>`
-            : `<span class="badge muted">pending</span>`);
-      const respSize = fmtBytes(session.response_body_preview?.size);
+      const requestUrl = `${session.scheme}://${session.host}:${session.port}${session.path}`;
 
       els.detailPane.innerHTML = `
         <div class="detail-header">
-          <button class="ec-btn ec-detail-collapse" data-detail-act="close" title="收起详情">
+          <button class="ec-btn ec-detail-collapse" data-detail-act="close" title="收起详情" aria-label="收起详情">
             收起 <svg class="ic"><use href="#ic-chevron-right"/></svg>
           </button>
-          <h2>${escapeHtml(session.method)} ${escapeHtml(session.host)}:${session.port}</h2>
-          <div class="path">${escapeHtml(session.path)}</div>
-          <div class="meta">
-            ${statusBadge}
-            <span>${escapeHtml(fmtDur(session.duration_ms))}</span>
-            <span>·</span><span>${escapeHtml(respSize)}</span>
-            <span>·</span><span>${escapeHtml(primary || ip || "-")}</span>
+          <div class="detail-title-row">
+            <span class="detail-method" data-method="${escapeHtml(session.method)}">${escapeHtml(session.method)}</span>
+            <h2 title="${escapeHtml(session.host)}:${session.port}">${escapeHtml(session.host)}:${session.port}</h2>
+          </div>
+          <div class="path" title="${escapeHtml(requestUrl)}">
+            <code class="detail-url-text"><span class="path-prefix">${escapeHtml(session.scheme)}://${escapeHtml(session.host)}:${session.port}</span>${escapeHtml(session.path)}</code>
           </div>
           <div class="ec-detail-actions">
             <button class="ec-btn primary" data-detail-act="copy-curl">
@@ -2671,11 +2850,6 @@
             <button class="ec-btn" data-detail-act="star" data-on="${isStarred}">
               <svg class="ic"><use href="#${isStarred ? 'ic-star-fill' : 'ic-star'}"/></svg> ${isStarred ? '已收藏' : '收藏'}
             </button>
-            <span class="ec-spacer"></span>
-            <button class="ec-btn" data-detail-act="more">
-              更多 <svg class="ic"><use href="#ic-chevron-down"/></svg>
-            </button>
-            <span class="ec-meta-time">${escapeHtml(fmtTime(session.started_at))}</span>
           </div>
         </div>
         <div class="tabs" id="tabs">
@@ -2706,35 +2880,33 @@
 
     function renderWsDetail(session) {
       if (!['messages', 'headers', 'overview'].includes(state.wsActiveTab)) state.wsActiveTab = 'messages';
-      const ip = ipFromAddr(session.client_addr);
-      const { primary } = deviceLabel(ip);
-      const sb = statusBucket(session);
-      const statusBadge = session.error
-        ? `<span class="badge err">${escapeHtml(String(session.status_code ?? 'ERR'))}</span>`
-        : (session.status_code != null
-            ? `<span class="badge ${sb === "2" ? "ok" : sb === "3" ? "info" : sb === "4" ? "warn" : sb === "5" ? "err" : "muted"}">${session.status_code}</span>`
-            : `<span class="badge muted">pending</span>`);
       const shortId = session.id.length > 12 ? session.id.slice(0, 8) + '…' + session.id.slice(-4) : session.id;
-      els.detailPane.innerHTML = ''
-        + '<div class="detail-header">'
-        + '  <button class="ec-btn ec-detail-collapse" data-detail-act="close">收起 <svg class="ic"><use href="#ic-chevron-right"/></svg></button>'
-        + '  <h2>' + escapeHtml(session.method) + ' ' + escapeHtml(session.host) + ':' + session.port + '</h2>'
-        + '  <div class="path">' + escapeHtml(session.path) + '</div>'
-        + '  <div class="meta">' + statusBadge + '<span class="badge ws">WS</span>'
-        + '    <span>ID</span><code class="session-id" title="' + escapeHtml(session.id) + '">' + escapeHtml(shortId) + '</code>'
-        + '    <span>' + escapeHtml(primary || ip || '-') + '</span></div>'
-        + '  <div class="ec-detail-actions">'
-        + '    <button class="ec-btn primary" data-detail-act="copy-session-id"><svg class="ic"><use href="#ic-clipboard"/></svg> 复制 SessionId</button>'
-        + '    <span class="ec-spacer"></span>'
-        + '    <span class="ec-meta-time">' + escapeHtml(fmtTime(session.started_at)) + '</span>'
-        + '  </div></div>'
-        + '<div class="tabs" id="ws-tabs">'
-        + '  <button data-ws-tab="messages" aria-selected="' + (state.wsActiveTab === 'messages') + '" type="button">消息</button>'
-        + '  <button data-ws-tab="headers" aria-selected="' + (state.wsActiveTab === 'headers') + '" type="button">Headers</button>'
-        + '  <button data-ws-tab="overview" aria-selected="' + (state.wsActiveTab === 'overview') + '" type="button">概览</button>'
-        + '</div>'
-        + '<div class="ws-timeline" id="ws-timeline">'
-        + '</div>';
+      const requestUrl = `${session.scheme}://${session.host}:${session.port}${session.path}`;
+      els.detailPane.innerHTML = `
+        <div class="detail-header">
+          <button class="ec-btn ec-detail-collapse" data-detail-act="close" title="收起详情" aria-label="收起详情">
+            收起 <svg class="ic"><use href="#ic-chevron-right"/></svg>
+          </button>
+          <div class="detail-title-row">
+            <span class="detail-method" data-method="${escapeHtml(session.method)}">${escapeHtml(session.method)}</span>
+            <h2 title="${escapeHtml(session.host)}:${session.port}">${escapeHtml(session.host)}:${session.port}</h2>
+          </div>
+          <div class="path" title="${escapeHtml(requestUrl)}">
+            <code class="detail-url-text"><span class="path-prefix">${escapeHtml(session.scheme)}://${escapeHtml(session.host)}:${session.port}</span>${escapeHtml(session.path)}</code>
+          </div>
+          <div class="ec-detail-actions">
+            <button class="ec-btn primary" data-detail-act="copy-session-id"><svg class="ic"><use href="#ic-clipboard"/></svg> 复制 Session ID</button>
+            <button class="ec-btn" data-detail-act="copy-url"><svg class="ic"><use href="#ic-link"/></svg> 复制 URL</button>
+            <code class="session-id" title="${escapeHtml(session.id)}">${escapeHtml(shortId)}</code>
+          </div>
+        </div>
+        <div class="tabs" id="ws-tabs">
+          <button data-ws-tab="messages" aria-selected="${state.wsActiveTab === 'messages'}" type="button">消息</button>
+          <button data-ws-tab="headers" aria-selected="${state.wsActiveTab === 'headers'}" type="button">Headers</button>
+          <button data-ws-tab="overview" aria-selected="${state.wsActiveTab === 'overview'}" type="button">概览</button>
+        </div>
+        <div class="ws-timeline" id="ws-timeline"></div>
+      `;
       els.detailPane.querySelector('.detail-header').addEventListener('click', (e) => {
         const btn = e.target.closest('[data-detail-act]');
         if (!btn) return;
@@ -2795,14 +2967,26 @@
         return;
       }
       if (state.wsActiveTab === 'overview') {
-        timeline.innerHTML = '<div class="ws-info"><div class="kv">'
-          + '<div>Session ID</div><div><code>' + escapeHtml(session.id) + '</code></div>'
-          + '<div>Started At</div><div>' + escapeHtml(session.started_at) + '</div>'
-          + '<div>Client</div><div>' + escapeHtml(session.client_addr) + '</div>'
-          + '<div>Duration</div><div>' + escapeHtml(fmtDur(session.duration_ms)) + '</div>'
-          + '<div>Messages</div><div>' + escapeHtml(String((session.ws_messages || []).length)) + '</div>'
-          + '<div>Error</div><div>' + escapeHtml(session.error || '-') + '</div>'
-          + '</div></div>';
+        const requestUrl = `${session.scheme}://${session.host}:${session.port}${session.path}`;
+        timeline.innerHTML = `
+          <div class="ws-info">
+            <div class="overview-grid">
+              <div class="overview-metric"><span class="label">连接耗时</span><span class="value">${escapeHtml(fmtDur(session.duration_ms))}</span></div>
+              <div class="overview-metric"><span class="label">消息数量</span><span class="value">${escapeHtml(String((session.ws_messages || []).length))}</span></div>
+              <div class="overview-metric"><span class="label">连接状态</span><span class="value">${escapeHtml(String(session.status_code ?? (session.error ? 'ERR' : '连接中')))}</span></div>
+            </div>
+            <div class="detail-card">
+              <div class="detail-card-title">连接信息 <span>WebSocket</span></div>
+              <div class="kv">
+                <div>Session ID</div><div><code>${escapeHtml(session.id)}</code></div>
+                <div>Request URL</div><div class="full-url">${escapeHtml(requestUrl)}</div>
+                <div>开始时间</div><div class="local-time" title="原始时间：${escapeHtml(session.started_at)}">${escapeHtml(fmtDateTime(session.started_at))}</div>
+                <div>Client</div><div>${escapeHtml(session.client_addr)}</div>
+                <div>Protocol</div><div>${escapeHtml((session.scheme || 'ws').toUpperCase())}</div>
+                <div>Error</div><div>${escapeHtml(session.error || '-')}</div>
+              </div>
+            </div>
+          </div>`;
         return;
       }
       timeline.innerHTML = ''
@@ -2917,8 +3101,6 @@
         case 'close':
           clearSelection();
           break;
-        case 'more':
-          showMoreMenu(btn, session); break;
         default: console.warn('unhandled detail action', act);
       }
     }
@@ -2996,17 +3178,34 @@
 
     function renderTabBody(session) {
       const body = els.detailPane.querySelector("#tab-body");
+      const requestUrl = `${session.scheme}://${session.host}:${session.port}${session.path}`;
       switch (state.activeTab) {
         case 'overview':
           body.innerHTML = `
-            <div class="kv">
-              <div>Session ID</div><div><code>${escapeHtml(session.id)}</code></div>
-              <div>Started At</div><div>${escapeHtml(session.started_at)}</div>
-              <div>Client</div><div>${escapeHtml(session.client_addr)}</div>
-              <div>Duration</div><div>${escapeHtml(fmtDur(session.duration_ms))}</div>
-              <div>Response Size</div><div>${escapeHtml(fmtBytes(session.response_body_preview?.size))}</div>
-              <div>Content-Type</div><div>${escapeHtml(responseContentType(session) || '-')}</div>
-              <div>Error</div><div>${escapeHtml(session.error ?? "-")}</div>
+            <div class="overview-grid">
+              <div class="overview-metric">
+                <span class="label">响应状态</span>
+                <span class="value">${escapeHtml(String(session.status_code ?? (session.error ? 'ERR' : '等待中')))}</span>
+              </div>
+              <div class="overview-metric">
+                <span class="label">总耗时</span>
+                <span class="value">${escapeHtml(fmtDur(session.duration_ms))}</span>
+              </div>
+              <div class="overview-metric">
+                <span class="label">响应大小</span>
+                <span class="value">${escapeHtml(fmtBytes(session.response_body_preview?.size))}</span>
+              </div>
+            </div>
+            <div class="detail-card">
+              <div class="detail-card-title">请求信息 <span>${escapeHtml((session.scheme || 'http').toUpperCase())}</span></div>
+              <div class="kv">
+                <div>Session ID</div><div><code>${escapeHtml(session.id)}</code></div>
+                <div>Request URL</div><div class="full-url">${escapeHtml(requestUrl)}</div>
+                <div>开始时间</div><div class="local-time" title="原始时间：${escapeHtml(session.started_at)}">${escapeHtml(fmtDateTime(session.started_at))}</div>
+                <div>Client</div><div>${escapeHtml(session.client_addr)}</div>
+                <div>Content-Type</div><div>${escapeHtml(responseContentType(session) || '-')}</div>
+                <div>Error</div><div>${escapeHtml(session.error ?? "-")}</div>
+              </div>
             </div>
           `;
           break;
@@ -3026,8 +3225,14 @@
           break;
         case 'timing':
           body.innerHTML = `
-            <div class="kv"><div>Duration</div><div>${escapeHtml(fmtDur(session.duration_ms))}</div></div>
-            <p style="margin-top:14px;font-size:12px;color:var(--muted);">更详细的 DNS / Connect / TLS / TTFB 分解将在 v2 提供。</p>
+            <div class="detail-card" style="margin-top:0;">
+              <div class="detail-card-title">请求总耗时 <span>端到端</span></div>
+              <div class="timing-total">
+                <div class="timing-row"><span>Duration</span><strong>${escapeHtml(fmtDur(session.duration_ms))}</strong></div>
+                <div class="timing-track" aria-hidden="true"><span></span></div>
+              </div>
+            </div>
+            <div class="detail-note">DNS、Connect、TLS 与 TTFB 的阶段拆分将在后续版本提供；当前展示从收到请求到响应完成的总耗时。</div>
           `;
           break;
       }
@@ -3035,9 +3240,12 @@
     }
 
     function renderHeadersBlock(title, headers) {
+      const list = Array.isArray(headers) ? headers : [];
       return `
-        <div class="block-title" style="font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin:8px 0 6px;">${escapeHtml(title)}</div>
-        <div class="headers-list">${(headers || []).map(h => `<div><span class="name">${escapeHtml(h.name)}</span>: <span class="value">${escapeHtml(h.value)}</span></div>`).join('') || `<div style="color:var(--muted);">(empty)</div>`}</div>
+        <section class="headers-section">
+          <div class="headers-title">${escapeHtml(title)} <span class="headers-count">${list.length}</span></div>
+          <div class="headers-list">${list.map(h => `<div class="header-row"><span class="name">${escapeHtml(h.name)}</span><span class="value">${escapeHtml(h.value)}</span></div>`).join('') || `<div class="headers-empty">暂无 Header</div>`}</div>
+        </section>
       `;
     }
 
