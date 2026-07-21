@@ -81,7 +81,11 @@ where
         (Method::GET, "/favicon.ico") => Ok(favicon()),
         (Method::GET, _) if path.starts_with("/.well-known/") => Ok(well_known_404()),
         (Method::GET, "/__easy_charles_api/sessions") => api::sessions(runtime, &query),
-        (Method::DELETE, "/__easy_charles_api/sessions") => api::clear_sessions(runtime),
+        (Method::DELETE, "/__easy_charles_api/sessions") => {
+            let body_bytes = request.into_body().collect().await?.to_bytes();
+            let body_str = std::str::from_utf8(&body_bytes).unwrap_or("");
+            api::clear_sessions(runtime, body_str)
+        }
         (Method::GET, "/__easy_charles_api/devices") => api::devices(runtime),
         (Method::GET, "/__easy_charles_api/export") => api::export(runtime, &query),
         (Method::GET, "/__easy_charles_api/qr") => api::qr(&query),

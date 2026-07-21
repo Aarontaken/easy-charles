@@ -20,6 +20,8 @@
       --warn: #ea580c;
       --err: #dc2626;
       --info: #2563eb;
+      --mark: #d97706;
+      --mark-soft: rgba(217,119,6,0.10);
       --code-bg: #f1f5f9;
       --code-fg: #0f172a;
       --row-active: #eff6ff;
@@ -69,6 +71,8 @@
       --warn: #fb923c;
       --err: #f87171;
       --info: #60a5fa;
+      --mark: #fbbf24;
+      --mark-soft: rgba(251,191,36,0.12);
       --code-bg: #020617;
       --code-fg: #a5b4fc;
       --row-active: rgba(59,130,246,0.15);
@@ -111,8 +115,18 @@
     .chip[data-status="gray"] .status-dot { background: var(--muted); }
     .chip[data-status="red"] .status-dot { background: var(--err); }
     .chip .alias-edit { background: transparent; border: 0; color: inherit; font: inherit; padding: 0; min-width: 60px; outline: none; }
-    .chip .ip-tail { color: var(--muted); }
-    .chip .count { color: var(--muted); margin-left: 4px; }
+    .chip .alias-display { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
+    .chip .alias-name { max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .chip .ip-tail {
+      flex: none; color: var(--muted);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px;
+    }
+    .chip .count {
+      flex: none; align-self: center; min-width: 20px; height: 18px; padding: 1px 5px 0;
+      display: inline-flex; align-items: center; justify-content: center;
+      background: var(--surface-2); border-radius: 999px; color: var(--muted);
+      font-size: 10px; line-height: 1; font-variant-numeric: tabular-nums;
+    }
     .chip[data-new] { animation: chip-pulse 0.5s ease; }
     @keyframes chip-pulse {
       0% { transform: scale(0.85); box-shadow: 0 0 0 6px var(--accent-soft); }
@@ -209,8 +223,18 @@
     .table-row { padding-top: 5px; padding-bottom: 5px; border-bottom: 1px solid var(--border-soft); cursor: pointer; }
     .table-row:hover { background: var(--surface-2); }
     .table-row[aria-selected="true"] { background: var(--row-active); box-shadow: inset 3px 0 0 var(--row-active-bar); }
-    .col-star { color: var(--accent); }
-    .col-star .ic { width: 12px; height: 12px; }
+    .col-star { display: grid; place-items: center; color: var(--mark); }
+    .row-mark-btn {
+      display: grid; place-items: center; width: 20px; height: 20px; padding: 0;
+      background: transparent; border: 0; border-radius: 6px;
+      color: var(--mark); cursor: pointer; opacity: 0;
+      transition: opacity var(--ec-dur-fast) var(--ec-ease), background var(--ec-dur-fast) var(--ec-ease), transform var(--ec-dur-fast) var(--ec-ease);
+    }
+    .row-mark-btn .ic { width: 12px; height: 12px; }
+    .table-row:hover .row-mark-btn, .row-mark-btn:focus-visible { opacity: .65; }
+    .row-mark-btn:hover { opacity: 1; background: var(--mark-soft); transform: scale(1.06); }
+    .row-mark-btn[data-on="true"] { opacity: 1; }
+    .row-mark-btn:focus-visible { outline: 2px solid var(--mark); outline-offset: 1px; }
     .col-method { font-weight: 600; }
     .col-method[data-m="GET"] { color: var(--ok); }
     .col-method[data-m="POST"] { color: var(--warn); }
@@ -631,6 +655,11 @@
       border-top: 1px solid var(--border-soft);
     }
     .ec-detail-actions .ec-btn { height: 26px; padding: 0 8px; font-size: 11px; }
+    .ec-mark-btn:hover {
+      background: var(--mark-soft); border-color: color-mix(in srgb, var(--mark) 55%, var(--border)); color: var(--mark);
+    }
+    .ec-mark-btn[data-on="true"] { background: var(--mark-soft); border-color: var(--mark); color: var(--mark); }
+    .ec-mark-btn[data-on="true"]:hover { background: color-mix(in srgb, var(--mark) 17%, transparent); }
     .ec-detail-collapse {
       position: absolute; top: 10px; right: 10px;
       width: 28px; height: 28px; padding: 0; justify-content: center;
@@ -943,7 +972,7 @@
       </div>
       <input id="search" type="search" placeholder="搜索：host:api  status:5xx  mime:json  device:192.168.31.55  method:POST">
       <span class="ec-clear-group">
-        <button class="ec-btn" id="clear-btn" type="button" title="清空非收藏请求"><svg class="ic"><use href="#ic-trash"/></svg> 清理</button>
+        <button class="ec-btn" id="clear-btn" type="button" title="清空未标记请求"><svg class="ic"><use href="#ic-trash"/></svg> 清理</button>
         <button class="ec-btn" id="clear-all-btn" type="button" aria-haspopup="menu" aria-expanded="false" title="清理选项"><svg class="ic"><use href="#ic-chevron-down"/></svg></button>
       </span>
       <div class="seg">
@@ -1164,7 +1193,6 @@
       status: null,
       selectedSessionId: null,
       selectedSession: null,
-      starredSessions: new Map(),
 
       search: '',
       segment: 'all',
@@ -1197,6 +1225,7 @@
       if (next.has(a.id)) next.delete(a.id); else next.add(a.id);
       return { ...s, starred: next };
     }, { persist: ['starred'] });
+    defineReducer('pref/setStarred', (s, a) => ({ ...s, starred: new Set(a.ids ?? []) }), { persist: ['starred'] });
     defineReducer('view/setQuickFilter', (s, a) => ({ ...s, quickFilter: a.value || '' }), { persist: ['quickFilter'] });
     defineReducer('view/setAdvFilter', (s, a) => ({ ...s, advFilter: a.value }), { persist: ['advFilter'] });
     defineReducer('mute/add', (s, a) => {
@@ -1209,16 +1238,6 @@
     defineReducer('mute/toggle', (s, a) => ({ ...s, muteRules: s.muteRules.map(r => r.id === a.id ? { ...r, enabled: !r.enabled } : r) }), { persist: ['muteRules'] });
     defineReducer('mute/setNote', (s, a) => ({ ...s, muteRules: s.muteRules.map(r => r.id === a.id ? { ...r, note: a.note } : r) }), { persist: ['muteRules'] });
     defineReducer('mute/replaceAll', (s, a) => ({ ...s, muteRules: a.rules }), { persist: ['muteRules'] });
-    defineReducer('data/cacheStarred', (s, a) => {
-      const next = new Map(s.starredSessions ?? new Map());
-      next.set(a.session.id, a.session);
-      return { ...s, starredSessions: next };
-    });
-    defineReducer('data/dropStarredCache', (s, a) => {
-      const next = new Map(s.starredSessions ?? new Map());
-      next.delete(a.id);
-      return { ...s, starredSessions: next };
-    });
     // ===== end generic reducers ==================================
 
     const state = {
@@ -2012,8 +2031,7 @@
     function deviceLabel(ip) {
       const alias = aliasFor(ip);
       if (alias) {
-        const tail = ip.split(".").slice(-2).join(".");
-        return { primary: alias, tail: `·${tail}` };
+        return { primary: alias, tail: `· ${ip}` };
       }
       return { primary: ip, tail: "" };
     }
@@ -2228,7 +2246,7 @@
         if (device._isNew) { chip.dataset.new = "1"; setTimeout(() => delete chip.dataset.new, 600); }
         chip.innerHTML = `
           <span class="status-dot"></span>
-          <span class="alias-display">${escapeHtml(primary)}<span class="ip-tail">${escapeHtml(tail)}</span></span>
+          <span class="alias-display"><span class="alias-name" title="${escapeHtml(primary)}">${escapeHtml(primary)}</span>${tail ? `<span class="ip-tail">${escapeHtml(tail)}</span>` : ''}</span>
           <span class="count">${device.request_count}</span>
         `;
         chip.addEventListener("click", () => onChipClick(device.ip));
@@ -2472,7 +2490,7 @@
       const rowQuickFilter = quickFilterForSession(s);
       return `
           <div class="table-row${muted ? ' is-muted' : ''}" data-id="${escapeHtml(s.id)}" data-host="${escapeHtml(s.host)}" data-path="${escapeHtml(s.path)}" data-method="${escapeHtml(s.method)}" data-mime="${escapeHtml(s.response_content_type ?? '')}" data-quick-filter="${escapeHtml(rowQuickFilter)}" data-status="${escapeHtml(String(status))}" data-device="${escapeHtml(ip)}" aria-selected="${s.id === state.selectedId}">
-            <div class="col-star">${isStarred ? '<svg class="ic"><use href="#ic-star-fill"/></svg>' : ''}</div>
+            <div class="col-star"><button class="row-mark-btn" data-act="toggle-mark" data-on="${isStarred}" aria-pressed="${isStarred}" aria-label="${isStarred ? '取消标记' : '标记请求'}" title="${isStarred ? '取消标记' : '标记本次请求'}"><svg class="ic"><use href="#${isStarred ? 'ic-star-fill' : 'ic-star'}"/></svg></button></div>
             <div class="col-time">${escapeHtml(fmtTime(s.started_at))}</div>
             <div class="col-method" data-m="${mb}">${escapeHtml(s.method)}<div class="cell-hover for-method"><button data-act="filter-method">只看 ${escapeHtml(s.method)}</button></div></div>
             <div class="col-type"><span class="type-badge ${t.cls}">${t.code}</span><div class="cell-hover for-type"><button data-act="filter-type">只看此类型</button></div></div>
@@ -2579,6 +2597,13 @@
       const session = state.sessions.find(s => s.id === id);
 
       switch (act) {
+        case 'toggle-mark':
+          dispatch({ type: 'pref/toggleStar', id });
+          state.starred = getState().starred;
+          applyFilterAndRender();
+          if (state.selectedId === id) loadDetail(id);
+          showToast(state.starred.has(id) ? '已标记' : '已取消标记');
+          break;
         case 'filter-host':   setSearchFilter(`host:${host}`); break;
         case 'filter-path':   setSearchFilter(`path:${path}`); break;
         case 'filter-method': setSearchFilter(`method:${method}`); break;
@@ -2622,6 +2647,7 @@
 
     function buildCtxItems(cellKind, ctx) {
       const top = [];
+      const isMarked = state.starred?.has(ctx.id);
       if (cellKind === 'host') {
         top.push({ icon: 'ic-clipboard', label: '复制 host', act: 'ctx-copy-host' });
         top.push({ icon: 'ic-eye',       label: '只看此 host', act: 'ctx-filter-host' });
@@ -2644,7 +2670,7 @@
         { icon: 'ic-clipboard',     label: '复制 URL',     act: 'copy-url' },
         { icon: 'ic-terminal',      label: '复制 cURL',    act: 'copy-curl' },
         { icon: 'ic-clipboard',     label: '复制响应',     act: 'ctx-copy-resp' },
-        { icon: 'ic-star',          label: '收藏此请求',   act: 'ctx-toggle-star' },
+        { icon: isMarked ? 'ic-star-fill' : 'ic-star', label: isMarked ? '取消标记' : '标记此请求', act: 'ctx-toggle-star' },
         { icon: 'ic-external-link', label: '在新窗口打开', act: 'ctx-open-new' },
       ];
       return [top, bottom].filter(g => g.length);
@@ -2748,7 +2774,7 @@
           dispatch({ type: 'pref/toggleStar', id: ctx.id });
           state.starred = getState().starred; // 临时桥接 mini store 与老 state
           applyFilterAndRender();
-          showToast(state.starred.has(ctx.id) ? '已收藏' : '已取消收藏');
+          showToast(state.starred.has(ctx.id) ? '已标记' : '已取消标记');
           break;
         case 'ctx-open-new':
           if (session && session.method === 'GET') {
@@ -2763,7 +2789,7 @@
           break;
         case 'clear-all': {
           const total = state.sessions.length;
-          if (window.confirm(`确认清空全部 ${total} 条捕获，包括已收藏的请求？此操作不可撤销。`)) {
+          if (window.confirm(`确认清空全部 ${total} 条捕获，包括已标记的请求？此操作不可撤销。`)) {
             els.clearBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, altKey: true }));
           }
           break;
@@ -2803,9 +2829,6 @@
         if (!r.ok) { renderDetailEmpty("加载失败"); return; }
         const session = await r.json();
         if (state.selectedId !== id) return;
-        if (state.starred?.has(id)) {
-          dispatch({ type: 'data/cacheStarred', session });
-        }
         renderDetail(session);
       } catch (e) {
         if (state.selectedId !== id) return;
@@ -2847,8 +2870,8 @@
             <button class="ec-btn" data-detail-act="mute" title="屏蔽该 host 的全部请求">
               <svg class="ic"><use href="#ic-ban"/></svg> 屏蔽
             </button>
-            <button class="ec-btn" data-detail-act="star" data-on="${isStarred}">
-              <svg class="ic"><use href="#${isStarred ? 'ic-star-fill' : 'ic-star'}"/></svg> ${isStarred ? '已收藏' : '收藏'}
+            <button class="ec-btn ec-mark-btn" data-detail-act="star" data-on="${isStarred}" title="标记本次请求，清理未标记请求时保留">
+              <svg class="ic"><use href="#${isStarred ? 'ic-star-fill' : 'ic-star'}"/></svg> ${isStarred ? '已标记' : '标记'}
             </button>
           </div>
         </div>
@@ -3096,7 +3119,7 @@
           state.starred = getState().starred;
           renderDetail(session);
           applyFilterAndRender();
-          showToast(state.starred.has(session.id) ? '已收藏' : '已取消收藏');
+          showToast(state.starred.has(session.id) ? '已标记' : '已取消标记');
           break;
         case 'close':
           clearSelection();
@@ -3309,21 +3332,27 @@
     els.clearBtn.addEventListener("click", async (e) => {
       const dropAll = e.altKey;
       try {
-        const r = await fetch("/__easy_charles_api/sessions", { method: "DELETE" });
+        const visibleIds = new Set(state.sessions.map(session => session.id));
+        const keepIds = dropAll
+          ? []
+          : [...state.starred].filter(id => visibleIds.has(id));
+        const r = await fetch("/__easy_charles_api/sessions", {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ keep_ids: keepIds }),
+        });
         if (!r.ok) { showToast(`清理失败 (${r.status})`); return; }
         const data = await r.json();
 
         if (dropAll) {
-          state.sessions = [];
+          dispatch({ type: 'pref/setStarred', ids: [] });
+          state.starred = getState().starred;
           showToast(`已清空 ${data.cleared ?? 0} 条`);
         } else {
-          const starredCache = getState().starredSessions ?? new Map();
-          const kept = [...starredCache.values()].map(s => s.summary ?? s);
-          state.sessions = kept;
-          showToast(`已清空 ${(data.cleared ?? 0) - kept.length} 条（保留 ${kept.length} 条收藏）`);
+          showToast(`已清空 ${data.cleared ?? 0} 条（保留 ${data.kept ?? 0} 条标记）`);
         }
         clearSelection();
-        applyFilterAndRender();
+        await fetchSessions(true);
         renderHero();
       } catch (e) {
         showToast(`清理失败: ${e.message}`);
@@ -3471,8 +3500,8 @@
       return true;
     }
 
-    async function fetchSessions() {
-      if (state.paused) return;
+    async function fetchSessions(force = false) {
+      if (state.paused && !force) return;
       try {
         const q = buildSessionsQuery();
         const url = q ? `/__easy_charles_api/sessions?${q}` : "/__easy_charles_api/sessions";
@@ -3597,15 +3626,9 @@
       });
 
       es.addEventListener('sessions-cleared', () => {
-        // Intentionally NOT pause-guarded: server-side state has
-        // already changed, so dropping the local list keeps us
-        // consistent. Skipping it would leave stale rows after resume.
-        const starredCache = getState().starredSessions ?? new Map();
-        const kept = [...starredCache.values()].map(s => s.summary ?? s);
-        state.sessions = kept;
         state._wsBuffers = {};
         clearSelection();
-        applyFilterAndRender();
+        fetchSessions(true);
         renderHero();
         updatePollStatus();
       });
@@ -3806,10 +3829,11 @@
       if (wasOpen) return;
       const rect = btn.getBoundingClientRect();
       const total = state.sessions.length;
-      const starredCount = (getState().starredSessions ?? new Map()).size;
+      const sessionIds = new Set(state.sessions.map(session => session.id));
+      const starredCount = [...state.starred].filter(id => sessionIds.has(id)).length;
       const items = [[
-        { icon: 'ic-trash', label: starredCount ? `只清理非收藏（保留 ${starredCount} 条）` : '只清理非收藏', act: 'clear-keep-starred' },
-        { icon: 'ic-trash', label: `全部清空（含收藏，共 ${total} 条）`, act: 'clear-all', danger: true },
+        { icon: 'ic-trash', label: starredCount ? `只清理未标记（保留 ${starredCount} 条）` : '只清理未标记', act: 'clear-keep-starred' },
+        { icon: 'ic-trash', label: `全部清空（含标记，共 ${total} 条）`, act: 'clear-all', danger: true },
       ]];
       showCtxAt(CLEAR_MENU, items, Math.max(8, rect.right - 240), rect.bottom + 4);
       btn.setAttribute('aria-expanded', 'true');

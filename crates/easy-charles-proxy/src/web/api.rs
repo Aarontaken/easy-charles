@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
@@ -71,13 +72,29 @@ where
     super::response(StatusCode::OK, "application/json; charset=utf-8", body)
 }
 
-pub(super) fn clear_sessions<S>(runtime: &Arc<ProxyRuntime<S>>) -> Result<Response<ProxyBody>>
+#[derive(Default, serde::Deserialize)]
+struct ClearSessionsRequest {
+    #[serde(default)]
+    keep_ids: Vec<String>,
+}
+
+pub(super) fn clear_sessions<S>(
+    runtime: &Arc<ProxyRuntime<S>>,
+    request_body: &str,
+) -> Result<Response<ProxyBody>>
 where
     S: SessionStore + 'static,
 {
-    let cleared = runtime.clear_sessions();
+    let request = if request_body.trim().is_empty() {
+        ClearSessionsRequest::default()
+    } else {
+        serde_json::from_str::<ClearSessionsRequest>(request_body)?
+    };
+    let keep_ids = request.keep_ids.into_iter().collect::<HashSet<_>>();
+    let cleared = runtime.clear_sessions_except(&keep_ids);
+    let kept = runtime.list_sessions().len();
     runtime.broadcast_sessions_cleared();
-    let body = serde_json::to_string(&json!({ "cleared": cleared }))?;
+    let body = serde_json::to_string(&json!({ "cleared": cleared, "kept": kept }))?;
     super::response(StatusCode::OK, "application/json; charset=utf-8", body)
 }
 
@@ -747,7 +764,7 @@ mod tests {
         runtime.store.insert(mk_session("a"));
         runtime.store.insert(mk_session("b"));
 
-        let response = clear_sessions(&runtime).expect("response built");
+        let response = clear_sessions(&runtime, "").expect("response built");
         assert_eq!(response.status(), StatusCode::OK);
         let ct = response
             .headers()
@@ -761,6 +778,26 @@ mod tests {
         let parsed: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(parsed["cleared"], serde_json::json!(2));
         assert!(runtime.list_sessions().is_empty());
+    }
+
+    #[tokio::test]
+    async fn clear_sessions_keeps_requested_ids() {
+        use crate::runtime::test_helpers::{mk_session, test_runtime};
+        use http_body_util::BodyExt;
+        use std::sync::Arc;
+
+        let test = test_runtime();
+        let runtime = Arc::new(test.runtime);
+        runtime.store.insert(mk_session("a"));
+        runtime.store.insert(mk_session("b"));
+
+        let response = clear_sessions(&runtime, r#"{"keep_ids":["b"]}"#).expect("response built");
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        let parsed: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+
+        assert_eq!(parsed["cleared"], serde_json::json!(1));
+        assert_eq!(parsed["kept"], serde_json::json!(1));
+        assert_eq!(runtime.list_sessions()[0].id, "b");
     }
 
     #[tokio::test]
@@ -1141,7 +1178,7 @@ mod tests {
         runtime.store.insert(mk_session("x"));
 
         let mut rx = runtime.event_subscriber();
-        let _ = clear_sessions(&runtime).expect("response built");
+        let _ = clear_sessions(&runtime, "").expect("response built");
 
         let event = tokio::time::timeout(std::time::Duration::from_millis(200), rx.recv())
             .await

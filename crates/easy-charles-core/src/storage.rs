@@ -1,4 +1,4 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::sync::RwLock;
 
@@ -14,6 +14,9 @@ pub trait SessionStore: Send + Sync {
     /// removed (0 if the store was already empty). Implementations
     /// must keep any non-session metadata (e.g. configuration) intact.
     fn clear(&self) -> usize;
+    /// Drop every session except the IDs explicitly retained. Returns the
+    /// number of removed sessions.
+    fn clear_except(&self, keep_ids: &HashSet<String>) -> usize;
 }
 
 #[derive(Clone)]
@@ -86,11 +89,15 @@ impl SessionStore for MemorySessionStore {
     }
 
     fn clear(&self) -> usize {
+        self.clear_except(&HashSet::new())
+    }
+
+    fn clear_except(&self, keep_ids: &HashSet<String>) -> usize {
         let mut state = self.inner.write().expect("session store poisoned");
-        let count = state.order.len();
-        state.order.clear();
-        state.sessions.clear();
-        count
+        let before = state.order.len();
+        state.order.retain(|id| keep_ids.contains(id));
+        state.sessions.retain(|id, _| keep_ids.contains(id));
+        before.saturating_sub(state.order.len())
     }
 }
 
@@ -291,6 +298,21 @@ mod tests {
         assert!(store.get("1").is_none());
 
         assert_eq!(store.clear(), 0);
+    }
+
+    #[test]
+    fn clear_except_retains_marked_sessions() {
+        let store = MemorySessionStore::new(10);
+        store.insert(session("1"));
+        store.insert(session("2"));
+        store.insert(session("3"));
+
+        let keep = HashSet::from(["2".to_string()]);
+        assert_eq!(store.clear_except(&keep), 2);
+        assert_eq!(store.list().len(), 1);
+        assert!(store.get("2").is_some());
+        assert!(store.get("1").is_none());
+        assert!(store.get("3").is_none());
     }
 
     fn session_with_mime_dur_size(

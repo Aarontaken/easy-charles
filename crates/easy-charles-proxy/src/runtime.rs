@@ -225,6 +225,12 @@ where
         cleared
     }
 
+    pub fn clear_sessions_except(&self, keep_ids: &HashSet<String>) -> usize {
+        let cleared = self.store.clear_except(keep_ids);
+        self.media_bodies.clear_except(keep_ids);
+        cleared
+    }
+
     /// Insert a new session (pending or complete) and broadcast
     /// `SessionCreated` so WebUI subscribers see it immediately.
     pub fn record_session(&self, session: Session) {

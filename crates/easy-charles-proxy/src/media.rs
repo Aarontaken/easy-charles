@@ -236,6 +236,37 @@ impl MediaBodyStore {
         }
     }
 
+    pub fn clear_except(&self, keep_ids: &std::collections::HashSet<String>) {
+        if keep_ids.is_empty() {
+            self.clear();
+            return;
+        }
+        let paths = {
+            let mut state = self.inner.state.lock().expect("media body store poisoned");
+            let remove_ids = state
+                .records
+                .keys()
+                .filter(|id| !keep_ids.contains(*id))
+                .cloned()
+                .collect::<Vec<_>>();
+            let mut paths = Vec::new();
+            for id in remove_ids {
+                if let Some(record) = state.records.remove(&id) {
+                    if let MediaBodyRecordState::Complete { path, size } = record.state {
+                        state.total_bytes = state.total_bytes.saturating_sub(size);
+                        paths.push(path);
+                    }
+                }
+            }
+            state.order.retain(|id| keep_ids.contains(id));
+            state.complete_order.retain(|id| keep_ids.contains(id));
+            paths
+        };
+        for path in paths {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
     fn register_capture(&self, session_id: &str, content_encoding: Option<&str>) -> u64 {
         let mut remove_paths = Vec::new();
         let generation = {
