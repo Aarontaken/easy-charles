@@ -687,10 +687,11 @@
 
     /* ====== json tree (task 13) ====== */
     .ec-json-toolbar {
+      position: sticky; top: -14px; z-index: 5;
       display: grid; gap: 8px;
       margin-bottom: 8px; padding: 9px;
       background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
-      box-shadow: 0 1px 2px rgba(15,23,42,.025);
+      box-shadow: 0 1px 2px rgba(15,23,42,.04), 0 8px 18px rgba(15,23,42,.06);
     }
     .ec-json-toolbar-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
     .ec-json-view-switch {
@@ -725,19 +726,38 @@
       width: 13px; height: 13px; color: var(--muted); transform: translateY(-50%); pointer-events: none;
     }
     .ec-json-toolbar .ec-json-search {
-      width: 100%; height: 32px; padding: 0 64px 0 31px;
+      width: 100%; height: 32px; padding: 0 142px 0 31px;
       border: 1px solid var(--border); border-radius: 8px; outline: 0;
       background: var(--surface-2); color: var(--text); font: inherit; font-size: 11px;
       transition: border-color var(--ec-dur-fast) var(--ec-ease), box-shadow var(--ec-dur-fast) var(--ec-ease), background var(--ec-dur-fast) var(--ec-ease);
     }
+    .ec-json-toolbar .ec-json-search:placeholder-shown { padding-right: 12px; }
     .ec-json-toolbar .ec-json-search:focus {
       background: var(--surface); border-color: var(--accent);
       box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
     }
+    .ec-json-search-nav {
+      position: absolute; right: 5px; top: 50%; transform: translateY(-50%);
+      display: inline-flex; align-items: center; gap: 2px; height: 24px; padding: 2px;
+      background: var(--surface); border: 1px solid var(--border-soft); border-radius: 7px;
+      box-shadow: 0 1px 2px rgba(15,23,42,.04);
+    }
+    .ec-json-search-nav[hidden] { display: none; }
     .ec-json-search-count {
-      position: absolute; right: 9px; top: 50%; transform: translateY(-50%);
-      padding: 2px 6px; background: var(--surface); border: 1px solid var(--border-soft); border-radius: 999px;
-      font-size: 9px; white-space: nowrap;
+      min-width: 42px; padding: 0 4px; color: var(--muted);
+      font-size: 9px; font-variant-numeric: tabular-nums; text-align: center; white-space: nowrap;
+    }
+    .ec-json-search-step {
+      display: inline-grid; place-items: center; width: 20px; height: 20px; padding: 0;
+      background: transparent; border: 0; border-radius: 5px; color: var(--muted); cursor: pointer;
+    }
+    .ec-json-search-step:hover:not(:disabled) { background: var(--accent-soft); color: var(--accent); }
+    .ec-json-search-step:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .ec-json-search-step:disabled { cursor: default; opacity: .32; }
+    .ec-json-search-step .ic { width: 11px; height: 11px; }
+    @container detail-pane (max-width: 360px) {
+      .ec-json-toolbar .ec-json-search { padding-right: 125px; }
+      .ec-json-search-count { min-width: 34px; }
     }
     .ec-json-banner {
       padding: 8px 10px; margin-bottom: 8px;
@@ -757,8 +777,21 @@
       border: 1px solid var(--border); border-radius: 8px;
       padding: 8px 10px; overflow-x: auto;
     }
-    .json-row { display: flex; align-items: baseline; }
-    .json-row.match { background: rgba(255,235,59,0.15); border-radius: 3px; }
+    .json-row { display: flex; align-items: baseline; scroll-margin-block: 72px; }
+    .json-row.match { background: color-mix(in srgb, var(--mark) 13%, transparent); border-radius: 3px; }
+    .json-row.match.current {
+      background: color-mix(in srgb, var(--mark) 25%, transparent);
+      box-shadow: inset 3px 0 0 var(--mark);
+    }
+    .ec-json-raw mark.ec-json-text-match {
+      padding: 0 1px; border-radius: 2px;
+      background: color-mix(in srgb, var(--mark) 25%, transparent); color: inherit;
+      scroll-margin-block: 72px;
+    }
+    .ec-json-raw mark.ec-json-text-match.current {
+      background: color-mix(in srgb, var(--mark) 48%, transparent);
+      box-shadow: 0 0 0 1px var(--mark);
+    }
     .json-row .indent { white-space: pre; }
     .json-toggle { background: transparent; border: 0; color: var(--muted); cursor: pointer; padding: 0 4px; }
     .json-toggle .ic { width: 10px; height: 10px; }
@@ -1666,7 +1699,8 @@
         return;
       }
       const nodes = buildJsonNodes(parsed, { defaultExpandDepth: 2 });
-      const tree = { nodes, mode: 'tree', search: '' };
+      const tree = { nodes, mode: 'tree', search: '', activeMatch: { tree: 0, raw: 0 } };
+      const rawPreview = truncateMiddle(rawText, MAX_JSON_RAW_INLINE);
       container.dataset.jsonTreeMode = 'tree';
       container.innerHTML = `
         <div class="ec-json-toolbar">
@@ -1681,30 +1715,84 @@
               <button class="ec-json-tool-btn copy" data-jact="copy-all" type="button"><svg class="ic"><use href="#ic-clipboard"/></svg> 复制全部 JSON</button>
             </div>
           </div>
-          <label class="ec-json-search-wrap">
+          <div class="ec-json-search-wrap" role="search">
             <svg class="ic"><use href="#ic-search"/></svg>
             <input class="ec-json-search" aria-label="搜索 JSON" placeholder="搜索键名、值或路径...">
-            <span class="ec-json-search-count muted" hidden>0 / 0</span>
-          </label>
+            <span class="ec-json-search-nav" hidden>
+              <span class="ec-json-search-count" aria-live="polite">0 / 0</span>
+              <button class="ec-json-search-step" data-jact="search-prev" type="button" aria-label="上一个匹配项" title="上一个匹配项 (Shift+Enter)"><svg class="ic"><use href="#ic-arrow-up"/></svg></button>
+              <button class="ec-json-search-step" data-jact="search-next" type="button" aria-label="下一个匹配项" title="下一个匹配项 (Enter)"><svg class="ic"><use href="#ic-arrow-down"/></svg></button>
+            </span>
+          </div>
         </div>
         ${nodes.length > 200 ? `<div class="ec-json-banner muted">数据量较大（${nodes.filter(n => n.type !== 'object-end' && n.type !== 'array-end').length} 节点），已默认折叠超出 2 层。点击"全展开"查看全部。</div>` : ''}
         <div class="ec-json-tree" id="ec-json-tree"></div>
-        <pre class="code" id="ec-json-raw" style="display:none"></pre>
+        <pre class="code ec-json-raw" id="ec-json-raw" style="display:none"></pre>
       `;
       const treeEl = container.querySelector('#ec-json-tree');
       const rawEl = container.querySelector('#ec-json-raw');
       const search = container.querySelector('.ec-json-search');
+      const searchNav = container.querySelector('.ec-json-search-nav');
       const countEl = container.querySelector('.ec-json-search-count');
+      const prevBtn = container.querySelector('[data-jact="search-prev"]');
+      const nextBtn = container.querySelector('[data-jact="search-next"]');
 
-      function paint() {
+      function updateSearchNav(matchCount) {
+        if (!tree.search) {
+          searchNav.hidden = true;
+          return;
+        }
+        searchNav.hidden = false;
+        const current = matchCount ? tree.activeMatch[tree.mode] + 1 : 0;
+        countEl.textContent = `${current} / ${matchCount}`;
+        prevBtn.disabled = matchCount < 2;
+        nextBtn.disabled = matchCount < 2;
+      }
+
+      function locateCurrentMatch() {
+        const host = tree.mode === 'tree' ? treeEl : rawEl;
+        const current = host.querySelector('[data-json-search-match].current');
+        if (!current) return;
+        requestAnimationFrame(() => current.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'smooth' }));
+      }
+
+      function paintTree(locate = false) {
         const visible = visibleJsonNodes(tree.nodes);
-        const matches = tree.search
-          ? visible.filter(n => nodeMatches(n, tree.search))
-          : [];
-        const matchPaths = new Set(matches.map(m => m.path));
-        treeEl.innerHTML = visible.map(n => renderJsonNodeRow(n, matchPaths.has(n.path))).join('');
-        if (tree.search) { countEl.hidden = false; countEl.textContent = `${matches.length} 命中`; }
-        else { countEl.hidden = true; }
+        const matches = tree.search ? visible.filter(n => nodeMatches(n, tree.search)) : [];
+        tree.activeMatch.tree = clampMatchIndex(tree.activeMatch.tree, matches.length);
+        const matchIndexByNode = new Map(matches.map((n, index) => [n, index]));
+        treeEl.innerHTML = visible.map(n => {
+          const matchIndex = matchIndexByNode.has(n) ? matchIndexByNode.get(n) : -1;
+          return renderJsonNodeRow(n, matchIndex, matchIndex === tree.activeMatch.tree);
+        }).join('');
+        updateSearchNav(matches.length);
+        if (locate && matches.length) locateCurrentMatch();
+      }
+
+      function paintRaw(locate = false) {
+        const rendered = renderJsonRawSearch(rawPreview, tree.search, tree.activeMatch.raw);
+        tree.activeMatch.raw = rendered.activeIndex;
+        rawEl.innerHTML = rendered.html;
+        rawEl.dataset.rendered = 'true';
+        updateSearchNav(rendered.count);
+        if (locate && rendered.count) locateCurrentMatch();
+      }
+
+      function paint(locate = false) {
+        if (tree.mode === 'raw') paintRaw(locate);
+        else paintTree(locate);
+      }
+
+      function stepSearchMatch(delta) {
+        const host = tree.mode === 'tree' ? treeEl : rawEl;
+        const matches = [...host.querySelectorAll('[data-json-search-match]')];
+        if (!matches.length) return;
+        matches[tree.activeMatch[tree.mode]]?.classList.remove('current');
+        tree.activeMatch[tree.mode] = (tree.activeMatch[tree.mode] + delta + matches.length) % matches.length;
+        const current = matches[tree.activeMatch[tree.mode]];
+        current.classList.add('current');
+        updateSearchNav(matches.length);
+        locateCurrentMatch();
       }
       paint();
 
@@ -1715,24 +1803,40 @@
         if (j === 'expand')   { tree.nodes.forEach(n => { if (n.type === 'object' || n.type === 'array') n.collapsed = false; }); paint(); }
         if (j === 'collapse') { tree.nodes.forEach(n => { if ((n.type === 'object' || n.type === 'array') && n.depth > 0) n.collapsed = true; }); paint(); }
         if (j === 'copy-all') { copyText(rawText); showToast('已复制 JSON preview'); }
-        if (j === 'view-tree') { treeEl.style.display=''; rawEl.style.display='none'; container.querySelector('[data-jact="view-tree"]').setAttribute('aria-pressed','true'); container.querySelector('[data-jact="view-raw"]').setAttribute('aria-pressed','false'); }
+        if (j === 'search-prev') { stepSearchMatch(-1); }
+        if (j === 'search-next') { stepSearchMatch(1); }
+        if (j === 'view-tree') {
+          tree.mode = 'tree';
+          treeEl.style.display=''; rawEl.style.display='none';
+          container.querySelector('[data-jact="view-tree"]').setAttribute('aria-pressed','true');
+          container.querySelector('[data-jact="view-raw"]').setAttribute('aria-pressed','false');
+          paint(!!tree.search);
+        }
         if (j === 'view-raw')  {
-          if (!rawEl.dataset.rendered) {
-            rawEl.innerHTML = escapeHtml(truncateMiddle(rawText, MAX_JSON_RAW_INLINE));
-            rawEl.dataset.rendered = 'true';
-          }
-          treeEl.style.display='none'; rawEl.style.display=''; container.querySelector('[data-jact="view-tree"]').setAttribute('aria-pressed','false'); container.querySelector('[data-jact="view-raw"]').setAttribute('aria-pressed','true');
+          tree.mode = 'raw';
+          treeEl.style.display='none'; rawEl.style.display='';
+          container.querySelector('[data-jact="view-tree"]').setAttribute('aria-pressed','false');
+          container.querySelector('[data-jact="view-raw"]').setAttribute('aria-pressed','true');
+          paint(!!tree.search);
         }
       });
 
       search.addEventListener('input', (e) => {
         tree.search = e.target.value.trim().toLowerCase();
+        tree.activeMatch.tree = 0;
+        tree.activeMatch.raw = 0;
         if (tree.search) {
           for (const n of tree.nodes) if (nodeMatches(n, tree.search)) {
             for (const a of tree.nodes) if ((a.type === 'object' || a.type === 'array') && n.path.startsWith(a.path) && n.path !== a.path) a.collapsed = false;
           }
         }
-        paint();
+        paint(!!tree.search);
+      });
+
+      search.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter' || !tree.search) return;
+        e.preventDefault();
+        stepSearchMatch(e.shiftKey ? -1 : 1);
       });
 
       treeEl.addEventListener('click', (e) => {
@@ -1856,11 +1960,44 @@
     function nodeMatches(n, q) {
       if (n.type === 'object-end' || n.type === 'array-end') return false;
       if (String(n.key ?? '').toLowerCase().includes(q)) return true;
+      if (String(n.path ?? '').toLowerCase().includes(q)) return true;
       if (n.value !== undefined) {
         const value = String(n.value);
         if (value.length <= MAX_JSON_SEARCH_VALUE_CHARS && value.toLowerCase().includes(q)) return true;
       }
       return false;
+    }
+
+    function clampMatchIndex(index, count) {
+      if (!count) return 0;
+      return Math.max(0, Math.min(Number.isFinite(index) ? index : 0, count - 1));
+    }
+
+    function renderJsonRawSearch(text, query, activeIndex) {
+      const source = String(text ?? '');
+      const needle = String(query ?? '').toLowerCase();
+      if (!needle) return { html: escapeHtml(source), count: 0, activeIndex: 0 };
+
+      const lower = source.toLowerCase();
+      const ranges = [];
+      let from = 0;
+      while (from <= source.length - needle.length) {
+        const start = lower.indexOf(needle, from);
+        if (start < 0) break;
+        ranges.push([start, start + needle.length]);
+        from = start + needle.length;
+      }
+
+      const current = clampMatchIndex(activeIndex, ranges.length);
+      let cursor = 0;
+      let html = '';
+      ranges.forEach(([start, end], index) => {
+        html += escapeHtml(source.slice(cursor, start));
+        html += `<mark class="ec-json-text-match${index === current ? ' current' : ''}" data-json-search-match="${index}">${escapeHtml(source.slice(start, end))}</mark>`;
+        cursor = end;
+      });
+      html += escapeHtml(source.slice(cursor));
+      return { html, count: ranges.length, activeIndex: current };
     }
 
     const IMAGE_URL_RE = /^(https?:\/\/[^\s"<>]+\.(?:png|jpe?g|gif|webp|svg|bmp|ico|avif|heic)(?:\?[^\s"<>]*)?)$|^(data:image\/[a-z+.-]+;base64,[A-Za-z0-9+/=]+)$/i;
@@ -1954,9 +2091,11 @@
       </span>`;
     }
 
-    function renderJsonNodeRow(n, matched) {
+    function renderJsonNodeRow(n, matchIndex = -1, current = false) {
       const indent = '  '.repeat(n.depth);
-      const cls = matched ? 'match' : '';
+      const matched = matchIndex >= 0;
+      const cls = matched ? `match${current ? ' current' : ''}` : '';
+      const matchAttr = matched ? ` data-json-search-match="${matchIndex}"` : '';
       if (n.type === 'object' || n.type === 'array') {
         const tri = n.collapsed ? 'ic-chevron-right' : 'ic-chevron-down';
         const open = n.type === 'object' ? '{' : '[';
@@ -1964,7 +2103,7 @@
           ? `<span class="muted">{${n.childrenCount} keys}</span>`
           : `<span class="muted">[${n.childrenCount} items]</span>`;
         const keyPart = n.key != null ? `<span class="json-key">"${escapeHtml(String(n.key))}"</span>: ` : '';
-        return `<div class="json-row ${cls}"><span class="indent">${indent}</span><button class="json-toggle" data-toggle-path="${escapeHtml(n.path)}"><svg class="ic"><use href="#${tri}"/></svg></button>${keyPart}${n.collapsed ? summary : open}<button class="json-copy" data-copy-path="${escapeHtml(n.path)}" title="复制值"><svg class="ic"><use href="#ic-clipboard"/></svg></button></div>`;
+        return `<div class="json-row ${cls}"${matchAttr}><span class="indent">${indent}</span><button class="json-toggle" data-toggle-path="${escapeHtml(n.path)}"><svg class="ic"><use href="#${tri}"/></svg></button>${keyPart}${n.collapsed ? summary : open}<button class="json-copy" data-copy-path="${escapeHtml(n.path)}" title="复制值"><svg class="ic"><use href="#ic-clipboard"/></svg></button></div>`;
       }
       if (n.type === 'object-end') return `<div class="json-row"><span class="indent">${indent}</span>}</div>`;
       if (n.type === 'array-end')  return `<div class="json-row"><span class="indent">${indent}</span>]</div>`;
@@ -1977,7 +2116,7 @@
       const eyeBtn = imgUrl
         ? `<button class="json-img-eye" data-img-url="${escapeHtml(imgUrl)}" title="预览图片"><svg class="ic"><use href="#ic-eye"/></svg></button>`
         : '';
-      return `<div class="json-row ${cls}"><span class="indent">${indent}</span>${keyPart}${valHtml}${eyeBtn}<button class="json-copy" data-copy-path="${escapeHtml(n.path)}" title="复制值"><svg class="ic"><use href="#ic-clipboard"/></svg></button></div>`;
+      return `<div class="json-row ${cls}"${matchAttr}><span class="indent">${indent}</span>${keyPart}${valHtml}${eyeBtn}<button class="json-copy" data-copy-path="${escapeHtml(n.path)}" title="复制值"><svg class="ic"><use href="#ic-clipboard"/></svg></button></div>`;
     }
 
     function mountJsonTreeIfNeeded(session) {

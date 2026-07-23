@@ -91,6 +91,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn json_search_navigates_matches_and_highlights_raw_view() {
+        let response = render("127.0.0.1:8888".parse().unwrap());
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        let html = std::str::from_utf8(&bytes).unwrap();
+        assert!(
+            html.contains(r#"data-jact="search-prev""#)
+                && html.contains(r#"data-jact="search-next""#),
+            "JSON search should expose previous and next match controls"
+        );
+        assert!(
+            html.contains("stepSearchMatch(e.shiftKey ? -1 : 1)"),
+            "Enter and Shift+Enter should navigate JSON search matches"
+        );
+        assert!(
+            html.contains("function renderJsonRawSearch")
+                && html.contains("ec-json-text-match")
+                && html.contains("data-json-search-match"),
+            "raw JSON view should render searchable highlighted matches"
+        );
+        assert!(
+            html.contains("position: sticky; top: -14px; z-index: 5"),
+            "JSON search toolbar should stay pinned while the response body scrolls"
+        );
+    }
+
+    #[tokio::test]
     async fn render_sets_no_store_so_browsers_pick_up_changes() {
         let response = render("127.0.0.1:8888".parse().unwrap());
         let cache_control = response
