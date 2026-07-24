@@ -442,6 +442,7 @@ name = "easy-charles-proxy"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64",
  "bytes",
  "easy-charles-core",
  "flate2",

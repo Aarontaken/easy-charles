@@ -3,6 +3,8 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use anyhow::Result;
+use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
+use base64::Engine;
 use easy_charles_core::model::SessionFilter;
 use easy_charles_core::storage::SessionStore;
 use easy_charles_core::throttle::ThrottleConfig;
@@ -438,17 +440,22 @@ fn decode_preview_bytes(preview: &easy_charles_core::model::BodyPreview) -> Vec<
     if !preview.is_binary {
         return preview.text.as_bytes().to_vec();
     }
-    let hex = preview.text.as_bytes();
-    let mut out = Vec::with_capacity(hex.len() / 2);
-    let mut i = 0;
-    while i + 1 < hex.len() {
-        let hi = hex_nibble(hex[i]);
-        let lo = hex_nibble(hex[i + 1]);
-        match (hi, lo) {
-            (Some(h), Some(l)) => out.push((h << 4) | l),
-            _ => break,
+    if let Some(encoded) = preview.text.strip_prefix("base64:") {
+        return BASE64_STANDARD.decode(encoded).unwrap_or_default();
+    }
+    let mut out = Vec::with_capacity(preview.text.len() / 2);
+    let mut high = None;
+    for byte in preview.text.bytes() {
+        if byte.is_ascii_whitespace() {
+            continue;
         }
-        i += 2;
+        let Some(nibble) = hex_nibble(byte) else {
+            break;
+        };
+        match high.take() {
+            Some(value) => out.push((value << 4) | nibble),
+            None => high = Some(nibble),
+        }
     }
     out
 }
@@ -1124,6 +1131,22 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
         assert_eq!(&bytes[..], &[0xde, 0xad, 0xbe, 0xef]);
+    }
+
+    #[test]
+    fn preview_decoder_accepts_spaced_hex_and_preserved_base64() {
+        let mut preview = easy_charles_core::model::BodyPreview {
+            size: 4,
+            truncated: false,
+            is_binary: true,
+            summary: "binary preview (hex)".to_string(),
+            text: "de ad be ef".to_string(),
+        };
+        assert_eq!(decode_preview_bytes(&preview), vec![0xde, 0xad, 0xbe, 0xef]);
+
+        preview.summary = "binary preview (base64)".to_string();
+        preview.text = "base64:3q2+7w==".to_string();
+        assert_eq!(decode_preview_bytes(&preview), vec![0xde, 0xad, 0xbe, 0xef]);
     }
 
     #[tokio::test]

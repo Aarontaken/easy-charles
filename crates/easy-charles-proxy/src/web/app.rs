@@ -143,6 +143,18 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn render_includes_structured_multipart_and_image_body_preview() {
+        let response = render("127.0.0.1:8888".parse().unwrap());
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        let html = std::str::from_utf8(&bytes).unwrap();
+        assert!(html.contains("function parseMultipartBody"));
+        assert!(html.contains("data-body-kind=\"multipart\""));
+        assert!(html.contains("data-part-download"));
+        assert!(html.contains("function bodyPreviewBytes"));
+        assert!(html.contains("preview.text.startsWith('base64:')"));
+    }
+
+    #[tokio::test]
     async fn render_anchors_selected_rows_using_real_layout_geometry() {
         let response = render("127.0.0.1:8888".parse().unwrap());
         let bytes = response.into_body().collect().await.unwrap().to_bytes();

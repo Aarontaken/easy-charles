@@ -4,6 +4,8 @@
 //! tested so the higher level proxy logic stays focused on orchestration.
 
 use anyhow::{anyhow, Result};
+use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
+use base64::Engine;
 use easy_charles_core::model::{BodyPreview, Header};
 use http::header::HOST;
 use http::{HeaderMap, Uri};
@@ -111,6 +113,24 @@ pub(crate) fn headers_to_vec(headers: &HeaderMap) -> Vec<Header> {
 }
 
 pub(crate) fn preview_body(body: &[u8], max_body_bytes: usize) -> BodyPreview {
+    preview_body_with_binary_mode(body, max_body_bytes, false)
+}
+
+/// Build a body preview while preserving renderable binary payloads as base64.
+///
+/// The default preview deliberately keeps only a short hex sample for arbitrary
+/// binary bodies. Multipart uploads and directly renderable request/response
+/// media need the captured bytes in the WebUI, so callers opt into this fuller
+/// representation while remaining bounded by `max_body_bytes`.
+pub(crate) fn preview_body_preserving_binary(body: &[u8], max_body_bytes: usize) -> BodyPreview {
+    preview_body_with_binary_mode(body, max_body_bytes, true)
+}
+
+fn preview_body_with_binary_mode(
+    body: &[u8],
+    max_body_bytes: usize,
+    preserve_binary: bool,
+) -> BodyPreview {
     let preview_bytes = body
         .iter()
         .copied()
@@ -118,12 +138,16 @@ pub(crate) fn preview_body(body: &[u8], max_body_bytes: usize) -> BodyPreview {
         .collect::<Vec<_>>();
     let is_binary = looks_binary(&preview_bytes);
     let text = if is_binary {
-        preview_bytes
-            .iter()
-            .take(64)
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<Vec<_>>()
-            .join(" ")
+        if preserve_binary {
+            format!("base64:{}", BASE64_STANDARD.encode(&preview_bytes))
+        } else {
+            preview_bytes
+                .iter()
+                .take(64)
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<Vec<_>>()
+                .join(" ")
+        }
     } else {
         String::from_utf8_lossy(&preview_bytes).into_owned()
     };
@@ -133,6 +157,8 @@ pub(crate) fn preview_body(body: &[u8], max_body_bytes: usize) -> BodyPreview {
         is_binary,
         summary: if body.is_empty() {
             "empty".to_string()
+        } else if is_binary && preserve_binary {
+            "binary preview (base64)".to_string()
         } else if is_binary {
             "binary preview (hex)".to_string()
         } else {
@@ -192,6 +218,9 @@ pub(crate) fn bracket_ipv6_for_wire(ip: &str) -> String {
 pub(crate) fn looks_binary(bytes: &[u8]) -> bool {
     if bytes.is_empty() {
         return false;
+    }
+    if std::str::from_utf8(bytes).is_err() {
+        return true;
     }
 
     let mut suspicious = 0usize;
@@ -318,6 +347,19 @@ mod tests {
         let preview = preview_body(&[0u8, 1, 2, 3], 64);
         assert!(preview.is_binary);
         assert!(preview.text.starts_with("00 01 02 03"));
+    }
+
+    #[test]
+    fn preserving_binary_preview_keeps_all_captured_bytes_as_base64() {
+        let preview = preview_body_preserving_binary(&[0u8, 1, 2, 3, 0xff], 64);
+        assert!(preview.is_binary);
+        assert_eq!(preview.summary, "binary preview (base64)");
+        assert_eq!(preview.text, "base64:AAECA/8=");
+    }
+
+    #[test]
+    fn invalid_utf8_is_binary_even_without_control_bytes() {
+        assert!(looks_binary(&[0xff, 0xd8, 0xff, 0xe0]));
     }
 
     #[test]

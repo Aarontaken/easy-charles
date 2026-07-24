@@ -24,7 +24,7 @@ use crate::runtime::ProxyRuntime;
 use crate::time::rfc3339_now;
 use crate::util::{
     build_upstream_uri, headers_to_vec, host_and_port, host_header, parse_host_port, preview_body,
-    upstream_path,
+    preview_body_preserving_binary, upstream_path,
 };
 use crate::web;
 use crate::ProxyBody;
@@ -75,7 +75,11 @@ fn prepare_buffered_response(
 ) -> BufferedResponseParts {
     let preview_bytes =
         decompress_body(&wire_bytes, content_encoding).unwrap_or_else(|_| wire_bytes.clone());
-    let response_body_preview = preview_body(&preview_bytes, max_body_bytes);
+    let response_body_preview = if should_preserve_binary_preview(&response_headers_raw) {
+        preview_body_preserving_binary(&preview_bytes, max_body_bytes)
+    } else {
+        preview_body(&preview_bytes, max_body_bytes)
+    };
     BufferedResponseParts {
         stored_headers: response_headers_raw.clone(),
         response_body_preview,
@@ -106,6 +110,7 @@ where
     content_encoding: Option<String>,
     max_body_bytes: usize,
     max_capture_bytes: usize,
+    preserve_binary: bool,
     captured: Vec<u8>,
     total_wire_size: usize,
     capture_truncated: bool,
@@ -143,6 +148,7 @@ struct SharedBodyCapture {
 
 struct BodyCaptureState {
     max_body_bytes: usize,
+    preserve_binary: bool,
     captured: Vec<u8>,
     total_size: usize,
     truncated: bool,
@@ -150,10 +156,11 @@ struct BodyCaptureState {
 }
 
 impl SharedBodyCapture {
-    fn new(max_body_bytes: usize) -> Self {
+    fn new(max_body_bytes: usize, preserve_binary: bool) -> Self {
         Self {
             inner: Arc::new(Mutex::new(BodyCaptureState {
                 max_body_bytes,
+                preserve_binary,
                 captured: Vec::new(),
                 total_size: 0,
                 truncated: false,
@@ -189,6 +196,7 @@ impl SharedBodyCapture {
             state.total_size,
             state.truncated,
             state.max_body_bytes,
+            state.preserve_binary,
         )
     }
 }
@@ -296,6 +304,7 @@ where
         } else {
             max_body_bytes
         };
+        let preserve_binary = should_preserve_binary_preview(&response_headers);
         Self {
             inner,
             runtime,
@@ -315,6 +324,7 @@ where
             content_encoding,
             max_body_bytes,
             max_capture_bytes,
+            preserve_binary,
             captured: Vec::new(),
             total_wire_size: 0,
             capture_truncated: false,
@@ -347,6 +357,7 @@ where
             self.capture_truncated,
             self.content_encoding.as_deref(),
             self.max_body_bytes,
+            self.preserve_binary,
         );
         self.runtime.update_session(Session {
             id: self.request_id.clone(),
@@ -475,11 +486,18 @@ fn response_preview_from_capture(
     capture_truncated: bool,
     content_encoding: Option<&str>,
     max_body_bytes: usize,
+    preserve_binary: bool,
 ) -> BodyPreview {
     if !capture_truncated {
         let preview_bytes = decompress_body(captured, content_encoding)
             .unwrap_or_else(|_| bytes::Bytes::copy_from_slice(captured));
-        return preview_body_with_size(&preview_bytes, preview_bytes.len(), false, max_body_bytes);
+        return preview_body_with_size(
+            &preview_bytes,
+            preview_bytes.len(),
+            false,
+            max_body_bytes,
+            preserve_binary,
+        );
     }
 
     if content_encoding.is_some() {
@@ -497,7 +515,13 @@ fn response_preview_from_capture(
         };
     }
 
-    preview_body_with_size(captured, total_wire_size, true, max_body_bytes)
+    preview_body_with_size(
+        captured,
+        total_wire_size,
+        true,
+        max_body_bytes,
+        preserve_binary,
+    )
 }
 
 fn preview_body_with_size(
@@ -505,11 +529,37 @@ fn preview_body_with_size(
     actual_size: usize,
     force_truncated: bool,
     max_body_bytes: usize,
+    preserve_binary: bool,
 ) -> BodyPreview {
-    let mut preview = preview_body(body, max_body_bytes);
+    let mut preview = if preserve_binary {
+        preview_body_preserving_binary(body, max_body_bytes)
+    } else {
+        preview_body(body, max_body_bytes)
+    };
     preview.size = actual_size;
     preview.truncated = force_truncated || actual_size > max_body_bytes;
     preview
+}
+
+fn should_preserve_binary_preview(headers: &[easy_charles_core::model::Header]) -> bool {
+    let content_type = headers
+        .iter()
+        .find(|header| header.name.eq_ignore_ascii_case("content-type"))
+        .map(|header| {
+            header
+                .value
+                .split(';')
+                .next()
+                .unwrap_or(&header.value)
+                .trim()
+                .to_ascii_lowercase()
+        })
+        .unwrap_or_default();
+    content_type.starts_with("multipart/")
+        || content_type.starts_with("image/")
+        || content_type.starts_with("audio/")
+        || content_type.starts_with("video/")
+        || content_type == "application/pdf"
 }
 
 /// Flatten an error chain into a single human-readable string.
@@ -675,6 +725,11 @@ async fn do_mock_and_record<S>(
         }
     };
     let response_headers = headers_to_vec(response.headers());
+    let response_body_preview = if should_preserve_binary_preview(&response_headers) {
+        preview_body_preserving_binary(&response_body, runtime.config.max_body_bytes)
+    } else {
+        preview_body(&response_body, runtime.config.max_body_bytes)
+    };
     runtime.update_session(Session {
         id: meta.id,
         started_at: meta.started_at_str,
@@ -689,7 +744,7 @@ async fn do_mock_and_record<S>(
         request_headers: meta.request_headers,
         request_body_preview: meta.request_body_preview.preview(),
         response_headers,
-        response_body_preview: preview_body(&response_body, runtime.config.max_body_bytes),
+        response_body_preview,
         ws_messages: None,
         error: None,
     });
@@ -957,7 +1012,10 @@ where
     let upstream_uri = build_upstream_uri(&scheme, &host, port, &path)?;
 
     let request_headers = headers_to_vec(&parts.headers);
-    let request_body_preview = SharedBodyCapture::new(runtime.config.max_body_bytes);
+    let request_body_preview = SharedBodyCapture::new(
+        runtime.config.max_body_bytes,
+        should_preserve_binary_preview(&request_headers),
+    );
 
     let matched_mock = runtime.mocks.find_match(
         &scheme,
@@ -1115,7 +1173,7 @@ mod tests {
 
     #[test]
     fn streaming_preview_truncates_large_plain_body_without_error() {
-        let preview = response_preview_from_capture(b"abcdef", 20, true, None, 6);
+        let preview = response_preview_from_capture(b"abcdef", 20, true, None, 6, false);
 
         assert_eq!(preview.size, 20);
         assert!(preview.truncated);
@@ -1125,7 +1183,7 @@ mod tests {
 
     #[test]
     fn request_capture_tracks_large_upload_without_wire_limit_error() {
-        let capture = super::SharedBodyCapture::new(4);
+        let capture = super::SharedBodyCapture::new(4, false);
 
         capture.capture_chunk(&bytes::Bytes::from_static(b"abc"));
         capture.capture_chunk(&bytes::Bytes::from_static(b"defgh"));
@@ -1135,6 +1193,36 @@ mod tests {
         assert_eq!(preview.size, 8);
         assert!(preview.truncated);
         assert_eq!(preview.text, "abcd");
+    }
+
+    #[test]
+    fn multipart_request_capture_preserves_binary_preview_for_webui() {
+        let capture = super::SharedBodyCapture::new(1024, true);
+        capture.capture_chunk(&bytes::Bytes::from_static(
+            b"--demo\r\nContent-Disposition: form-data; name=\"image\"; filename=\"a.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n\xff\xd8\xff\xe0\r\n--demo--\r\n",
+        ));
+        capture.finish();
+
+        let preview = capture.preview();
+        assert!(preview.is_binary);
+        assert_eq!(preview.summary, "binary preview (base64)");
+        assert!(preview.text.starts_with("base64:"));
+    }
+
+    #[test]
+    fn renderable_content_types_opt_into_full_binary_preview() {
+        assert!(super::should_preserve_binary_preview(&[header(
+            "Content-Type",
+            "multipart/form-data; boundary=demo"
+        )]));
+        assert!(super::should_preserve_binary_preview(&[header(
+            "Content-Type",
+            "image/png"
+        )]));
+        assert!(!super::should_preserve_binary_preview(&[header(
+            "Content-Type",
+            "application/octet-stream"
+        )]));
     }
 
     #[tokio::test]
@@ -1180,7 +1268,8 @@ mod tests {
         let plain = "hello from gzip";
         let wire = gzip_bytes(plain);
 
-        let preview = response_preview_from_capture(&wire, wire.len(), false, Some("gzip"), 1024);
+        let preview =
+            response_preview_from_capture(&wire, wire.len(), false, Some("gzip"), 1024, false);
 
         assert_eq!(preview.size, plain.len());
         assert!(!preview.truncated);
@@ -1191,7 +1280,8 @@ mod tests {
     fn streaming_preview_marks_truncated_compressed_body() {
         let wire = gzip_bytes("this payload is bigger than the capture limit");
 
-        let preview = response_preview_from_capture(&wire[..8], wire.len(), true, Some("gzip"), 4);
+        let preview =
+            response_preview_from_capture(&wire[..8], wire.len(), true, Some("gzip"), 4, false);
 
         assert_eq!(preview.size, wire.len());
         assert!(preview.truncated);

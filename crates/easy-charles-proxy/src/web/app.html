@@ -877,6 +877,35 @@
     .ec-font-sample { padding: 16px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); }
     /* ====== end task 14 ====== */
 
+    /* ====== structured body preview ====== */
+    .ec-body-banner { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 12px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--warn) 35%, var(--border)); border-radius: 6px; background: color-mix(in srgb, var(--warn) 8%, var(--surface)); color: var(--muted); font-size: 12px; line-height: 1.5; }
+    .ec-body-banner .ic { width: 14px; height: 14px; margin-top: 2px; flex: none; color: var(--warn); }
+    .ec-multipart { display: grid; gap: 10px; }
+    .ec-part { min-width: 0; overflow: hidden; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); }
+    .ec-part-head { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 8px 10px; border-bottom: 1px solid var(--border-soft); background: var(--surface-2); }
+    .ec-part-index { min-width: 22px; height: 20px; display: inline-grid; place-items: center; border-radius: 4px; background: var(--accent-soft); color: var(--accent); font: 600 10px/1 ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .ec-part-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+    .ec-part-file { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
+    .ec-part-meta { margin-left: auto; flex: none; color: var(--muted); font-size: 11px; white-space: nowrap; }
+    .ec-part-body { padding: 10px; min-width: 0; }
+    .ec-part-body .code { margin: 0; max-height: 320px; }
+    .ec-part-image { display: grid; grid-template-columns: minmax(180px, 360px) minmax(0, 1fr); gap: 12px; align-items: start; }
+    .ec-part-image-stage { min-height: 140px; display: grid; place-items: center; overflow: auto; padding: 12px; border: 1px solid var(--border); border-radius: 6px; background: repeating-conic-gradient(var(--checker-a) 0 25%, var(--checker-b) 0 50%) 0 / 12px 12px; }
+    .ec-part-image-stage img { display: block; max-width: 100%; max-height: 360px; }
+    .ec-part-file-info { display: grid; gap: 8px; align-content: start; color: var(--muted); font-size: 12px; }
+    .ec-part-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+    .ec-form-grid { display: grid; grid-template-columns: minmax(100px, 180px) minmax(0, 1fr); border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+    .ec-form-grid > div { min-width: 0; padding: 8px 10px; border-bottom: 1px solid var(--border-soft); overflow-wrap: anywhere; }
+    .ec-form-grid > div:nth-last-child(-n+2) { border-bottom: 0; }
+    .ec-form-grid .key { background: var(--surface-2); color: var(--accent); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    @media (max-width: 760px) {
+      .ec-part-image { grid-template-columns: 1fr; }
+      .ec-form-grid { grid-template-columns: 1fr; }
+      .ec-form-grid > div { border-bottom: 1px solid var(--border-soft) !important; }
+      .ec-form-grid > div:last-child { border-bottom: 0 !important; }
+    }
+    /* ====== end structured body preview ====== */
+
     /* ====== quick filters ====== */
 
     /* --- throttle --- */
@@ -3521,6 +3550,7 @@
     }
 
     function renderTabBody(session) {
+      releaseBodyObjectUrls();
       const body = els.detailPane.querySelector("#tab-body");
       const requestUrl = `${session.scheme}://${session.host}:${session.port}${session.path}`;
       switch (state.activeTab) {
@@ -3558,10 +3588,10 @@
                          + renderHeadersBlock('响应 Headers', session.response_headers);
           break;
         case 'reqbody':
-          body.innerHTML = renderBodyBlock(session.request_body_preview);
+          body.innerHTML = renderBodyBlock(session.request_body_preview, session, 'req');
           break;
         case 'respbody':
-          body.innerHTML = renderBodyBlock(session.response_body_preview);
+          body.innerHTML = renderBodyBlock(session.response_body_preview, session, 'resp');
           break;
         case 'preview':
           body.innerHTML = renderPreviewTabContent(session);
@@ -3580,6 +3610,7 @@
           `;
           break;
       }
+      mountStructuredBodyIfNeeded(session);
       mountJsonTreeIfNeeded(session);
     }
 
@@ -3593,9 +3624,29 @@
       `;
     }
 
-    function renderBodyBlock(preview) {
+    function renderBodyBlock(preview, session, dir) {
       if (!preview || !preview.text) {
         return `<div class="body-meta">${escapeHtml(bodySummary(preview))}</div><pre class="code">(empty)</pre>`;
+      }
+      const contentType = bodyContentType(session, dir);
+      const mime = contentType.split(';')[0].trim().toLowerCase();
+      if (mime.startsWith('multipart/')) {
+        return `
+          <div class="body-meta">${escapeHtml(bodySummary(preview))} · ${escapeHtml(contentType)}</div>
+          <div class="ec-structured-body" data-body-kind="multipart" data-body-dir="${dir}"></div>
+        `;
+      }
+      if (mime === 'application/x-www-form-urlencoded' && !preview.is_binary) {
+        return `
+          <div class="body-meta">${escapeHtml(bodySummary(preview))} · ${escapeHtml(contentType)}</div>
+          ${renderUrlEncodedBody(preview.text)}
+        `;
+      }
+      if (mime.startsWith('image/') || mime.startsWith('audio/') || mime.startsWith('video/') || mime === 'application/pdf') {
+        return `
+          <div class="body-meta">${escapeHtml(bodySummary(preview))} · ${escapeHtml(contentType)}</div>
+          <div class="ec-structured-body" data-body-kind="media" data-body-dir="${dir}"></div>
+        `;
       }
       const isJsonish = !preview.is_binary && /^[\s]*[\{\[]/.test(preview.text);
       if (isJsonish) {
@@ -3610,6 +3661,251 @@
       `;
     }
 
+    let bodyObjectUrls = [];
+    let activeMultipartParts = [];
+
+    function releaseBodyObjectUrls() {
+      for (const url of bodyObjectUrls) URL.revokeObjectURL(url);
+      bodyObjectUrls = [];
+      activeMultipartParts = [];
+    }
+
+    function bodyHeaderValue(session, dir, name) {
+      const headers = dir === 'req' ? session.request_headers : session.response_headers;
+      return (headers || []).find(header => header.name.toLowerCase() === name.toLowerCase())?.value ?? '';
+    }
+
+    function bodyContentType(session, dir) {
+      return bodyHeaderValue(session, dir, 'content-type');
+    }
+
+    function bodyPreviewBytes(preview) {
+      if (!preview?.text) return new Uint8Array();
+      if (!preview.is_binary) return new TextEncoder().encode(preview.text);
+      if (preview.text.startsWith('base64:')) {
+        try { return base64ToBytes(preview.text.slice(7)); } catch (_) { return new Uint8Array(); }
+      }
+      const compact = preview.text.replace(/\s+/g, '');
+      const bytes = new Uint8Array(Math.floor(compact.length / 2));
+      let count = 0;
+      for (let index = 0; index + 1 < compact.length; index += 2) {
+        const value = Number.parseInt(compact.slice(index, index + 2), 16);
+        if (!Number.isFinite(value)) break;
+        bytes[count++] = value;
+      }
+      return bytes.slice(0, count);
+    }
+
+    function multipartBoundary(contentType) {
+      const match = String(contentType || '').match(/(?:^|;)\s*boundary\s*=\s*(?:"([^"]+)"|([^;\s]+))/i);
+      return match ? (match[1] || match[2]) : '';
+    }
+
+    function bytesIndexOf(bytes, needle, from = 0) {
+      outer: for (let index = Math.max(0, from); index <= bytes.length - needle.length; index++) {
+        for (let offset = 0; offset < needle.length; offset++) {
+          if (bytes[index + offset] !== needle[offset]) continue outer;
+        }
+        return index;
+      }
+      return -1;
+    }
+
+    function multipartBoundaryPositions(bytes, boundary) {
+      const marker = new TextEncoder().encode(`--${boundary}`);
+      const positions = [];
+      let from = 0;
+      while (from <= bytes.length - marker.length) {
+        const index = bytesIndexOf(bytes, marker, from);
+        if (index < 0) break;
+        const atLineStart = index === 0 || (index >= 2 && bytes[index - 2] === 13 && bytes[index - 1] === 10);
+        const after = index + marker.length;
+        const validSuffix = after === bytes.length
+          || (bytes[after] === 45 && bytes[after + 1] === 45)
+          || (bytes[after] === 13 && bytes[after + 1] === 10);
+        if (atLineStart && validSuffix) positions.push(index);
+        from = index + marker.length;
+      }
+      return { marker, positions };
+    }
+
+    function parsePartHeaders(text) {
+      const headers = {};
+      for (const line of text.split('\r\n')) {
+        const separator = line.indexOf(':');
+        if (separator <= 0) continue;
+        headers[line.slice(0, separator).trim().toLowerCase()] = line.slice(separator + 1).trim();
+      }
+      return headers;
+    }
+
+    function dispositionParam(disposition, name) {
+      const quoted = new RegExp(`(?:^|;)\\s*${name}="((?:\\\\.|[^"])*)"`, 'i').exec(disposition);
+      if (quoted) return quoted[1].replace(/\\([\\"])/g, '$1');
+      const plain = new RegExp(`(?:^|;)\\s*${name}=([^;]+)`, 'i').exec(disposition);
+      return plain ? plain[1].trim() : '';
+    }
+
+    function parseMultipartBody(bytes, boundary, previewTruncated) {
+      const { marker, positions } = multipartBoundaryPositions(bytes, boundary);
+      if (!positions.length) return [];
+      const parts = [];
+      const headerEndMarker = new Uint8Array([13, 10, 13, 10]);
+      for (let partIndex = 0; partIndex < positions.length; partIndex++) {
+        const boundaryStart = positions[partIndex];
+        const afterMarker = boundaryStart + marker.length;
+        if (bytes[afterMarker] === 45 && bytes[afterMarker + 1] === 45) break;
+        let partStart = afterMarker;
+        if (bytes[partStart] === 13 && bytes[partStart + 1] === 10) partStart += 2;
+        const headerEnd = bytesIndexOf(bytes, headerEndMarker, partStart);
+        if (headerEnd < 0) break;
+        const nextBoundary = positions.find(position => position > headerEnd);
+        let contentEnd = nextBoundary ?? bytes.length;
+        if (contentEnd >= 2 && bytes[contentEnd - 2] === 13 && bytes[contentEnd - 1] === 10) contentEnd -= 2;
+        const headers = parsePartHeaders(new TextDecoder('utf-8', { fatal: false }).decode(bytes.slice(partStart, headerEnd)));
+        const disposition = headers['content-disposition'] || '';
+        const contentType = (headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+        parts.push({
+          headers,
+          name: dispositionParam(disposition, 'name') || `part_${parts.length + 1}`,
+          filename: dispositionParam(disposition, 'filename'),
+          contentType,
+          bytes: bytes.slice(headerEnd + 4, Math.max(headerEnd + 4, contentEnd)),
+          incomplete: nextBoundary == null && previewTruncated,
+        });
+      }
+      return parts;
+    }
+
+    function partIsText(part) {
+      return (!part.contentType && !part.filename)
+        || part.contentType.startsWith('text/')
+        || part.contentType.includes('json')
+        || part.contentType.includes('xml')
+        || part.contentType === 'application/x-www-form-urlencoded';
+    }
+
+    function decodedPartText(part) {
+      const text = new TextDecoder('utf-8', { fatal: false }).decode(part.bytes);
+      if (part.contentType.includes('json')) {
+        try { return JSON.stringify(JSON.parse(text), null, 2); } catch (_) { return text; }
+      }
+      return text;
+    }
+
+    function safeDownloadName(value, fallback) {
+      const cleaned = String(value || '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(0, 160);
+      return cleaned || fallback;
+    }
+
+    function imageMimeFromBytes(bytes) {
+      if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return 'image/png';
+      if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
+      if (bytes.length >= 6 && String.fromCharCode(...bytes.slice(0, 6)).startsWith('GIF8')) return 'image/gif';
+      if (bytes.length >= 12 && String.fromCharCode(...bytes.slice(0, 4)) === 'RIFF' && String.fromCharCode(...bytes.slice(8, 12)) === 'WEBP') return 'image/webp';
+      return '';
+    }
+
+    function renderMultipartPart(part, index) {
+      const type = part.contentType || imageMimeFromBytes(part.bytes) || (part.filename ? 'application/octet-stream' : 'text/plain');
+      const title = escapeHtml(part.name);
+      const filename = part.filename ? `<span class="ec-part-file" title="${escapeHtml(part.filename)}">${escapeHtml(part.filename)}</span>` : '';
+      const incomplete = part.incomplete ? ' · 未完整捕获' : '';
+      let content;
+      if (type.startsWith('image/') && part.bytes.length) {
+        const url = URL.createObjectURL(new Blob([part.bytes], { type }));
+        bodyObjectUrls.push(url);
+        content = `<div class="ec-part-image">
+          <div class="ec-part-image-stage"><img src="${url}" alt="${title}" loading="lazy"></div>
+          <div class="ec-part-file-info">
+            <div>${escapeHtml(type)} · ${escapeHtml(fmtBytes(part.bytes.length))}${incomplete}</div>
+            <div class="ec-part-actions"><button class="ec-btn" data-part-download="${index}" type="button"><svg class="ic"><use href="#ic-download"/></svg> 下载该字段</button></div>
+          </div>
+        </div>`;
+      } else if (partIsText(part)) {
+        content = `<pre class="code">${escapeHtml(decodedPartText(part))}</pre>`;
+      } else {
+        content = `<div class="ec-part-file-info">
+          <div>二进制字段 · ${escapeHtml(type)} · ${escapeHtml(fmtBytes(part.bytes.length))}${incomplete}</div>
+          <div class="ec-part-actions"><button class="ec-btn" data-part-download="${index}" type="button"><svg class="ic"><use href="#ic-download"/></svg> 下载该字段</button></div>
+        </div>`;
+      }
+      return `<section class="ec-part">
+        <div class="ec-part-head"><span class="ec-part-index">${index + 1}</span><span class="ec-part-name">${title}</span>${filename}<span class="ec-part-meta">${escapeHtml(type)} · ${escapeHtml(fmtBytes(part.bytes.length))}</span></div>
+        <div class="ec-part-body">${content}</div>
+      </section>`;
+    }
+
+    function renderUrlEncodedBody(text) {
+      const rows = [...new URLSearchParams(text).entries()];
+      if (!rows.length) return '<pre class="code">(empty form)</pre>';
+      return `<div class="ec-form-grid">${rows.map(([key, value]) => `<div class="key">${escapeHtml(key)}</div><div>${escapeHtml(value)}</div>`).join('')}</div>`;
+    }
+
+    function mountStructuredBodyIfNeeded(session) {
+      const host = els.detailPane.querySelector('.ec-structured-body');
+      if (!host) return;
+      const dir = host.dataset.bodyDir;
+      const preview = dir === 'req' ? session.request_body_preview : session.response_body_preview;
+      const contentType = bodyContentType(session, dir);
+      const bytes = bodyPreviewBytes(preview);
+      if (host.dataset.bodyKind === 'media') {
+        if (!bytes.length || (preview.truncated && !preview.text.startsWith('base64:'))) {
+          host.innerHTML = `<div class="ec-body-banner"><svg class="ic"><use href="#ic-code"/></svg><span>当前记录只有旧版二进制摘要，无法还原媒体内容。重新触发请求后即可预览。</span></div>`;
+          return;
+        }
+        const mime = contentType.split(';')[0].trim().toLowerCase() || 'application/octet-stream';
+        const url = URL.createObjectURL(new Blob([bytes], { type: mime }));
+        bodyObjectUrls.push(url);
+        const suffix = preview.truncated ? '<div class="ec-body-banner"><svg class="ic"><use href="#ic-code"/></svg><span>媒体超过 preview 上限，当前内容可能不完整。</span></div>' : '';
+        const download = `<a class="ec-btn" href="${url}" download="${escapeHtml(`${session.id}-${dir}.bin`)}"><svg class="ic"><use href="#ic-download"/></svg> 下载 preview</a>`;
+        let media;
+        if (mime.startsWith('image/')) {
+          media = `<div class="ec-preview img"><div class="ec-preview-img-stage"><img src="${url}" alt="body image"></div><div class="ec-preview-meta muted">${escapeHtml(mime)} · ${escapeHtml(fmtBytes(bytes.length))}</div><div class="ec-preview-actions">${download}</div></div>`;
+        } else if (mime.startsWith('video/')) {
+          media = `<div class="ec-preview"><video controls preload="metadata" src="${url}" style="max-width:100%"></video><div class="ec-preview-meta muted">${escapeHtml(mime)} · ${escapeHtml(fmtBytes(bytes.length))}</div><div class="ec-preview-actions">${download}</div></div>`;
+        } else if (mime.startsWith('audio/')) {
+          media = `<div class="ec-preview"><audio controls preload="metadata" src="${url}"></audio><div class="ec-preview-meta muted">${escapeHtml(mime)} · ${escapeHtml(fmtBytes(bytes.length))}</div><div class="ec-preview-actions">${download}</div></div>`;
+        } else {
+          media = `<embed src="${url}" type="application/pdf" style="width:100%; height:600px"><div class="ec-preview-actions">${download}</div>`;
+        }
+        host.innerHTML = suffix + media;
+        return;
+      }
+      const boundary = multipartBoundary(contentType);
+      if (!boundary) {
+        host.innerHTML = `<div class="ec-body-banner"><svg class="ic"><use href="#ic-code"/></svg><span>Content-Type 缺少 multipart boundary，无法拆分字段。</span></div><pre class="code">${escapeHtml(formatBody(preview))}</pre>`;
+        return;
+      }
+      const parts = parseMultipartBody(bytes, boundary, !!preview.truncated);
+      if (!parts.length) {
+        const legacy = preview.is_binary && !preview.text.startsWith('base64:');
+        host.innerHTML = `<div class="ec-body-banner"><svg class="ic"><use href="#ic-code"/></svg><span>${legacy ? '当前记录只有旧版 64 字节二进制摘要，无法拆分 multipart；重新触发请求后即可展示。' : '未能从当前 preview 中解析出 multipart 字段。'}</span></div><pre class="code">${escapeHtml(formatBody(preview))}</pre>`;
+        return;
+      }
+      activeMultipartParts = parts;
+      const banner = preview.truncated
+        ? `<div class="ec-body-banner"><svg class="ic"><use href="#ic-code"/></svg><span>Body 共 ${escapeHtml(fmtBytes(preview.size))}，当前按 preview 上限展示前 ${escapeHtml(fmtBytes(bytes.length))}；已完整捕获的字段仍可查看。</span></div>`
+        : '';
+      host.innerHTML = `${banner}<div class="ec-multipart">${parts.map(renderMultipartPart).join('')}</div>`;
+      host.addEventListener('click', (event) => {
+        const button = event.target.closest('[data-part-download]');
+        if (!button) return;
+        const index = Number(button.dataset.partDownload);
+        const part = activeMultipartParts[index];
+        if (!part) return;
+        const blob = new Blob([part.bytes], { type: part.contentType || 'application/octet-stream' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = safeDownloadName(part.filename, `${part.name || 'part'}-${index + 1}.bin`);
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      });
+    }
+
     function bodySummary(body) {
       if (!body) return "无 preview";
       const size = typeof body.size === "number" ? `${body.size} bytes` : "未知大小";
@@ -3620,7 +3916,12 @@
       if (!body) return "(empty)";
       const suffix = body.truncated ? "\n\n[truncated]" : "";
       const content = body.text || "(empty)";
-      if (body.is_binary && content !== "(empty)") return `Binary (hex):\n\n${content}${suffix}`;
+      if (body.is_binary && content !== "(empty)") {
+        const bytes = bodyPreviewBytes(body);
+        const hex = [...bytes.slice(0, 128)].map(value => value.toString(16).padStart(2, '0')).join(' ');
+        const more = bytes.length > 128 ? `\n... ${bytes.length - 128} preview bytes omitted` : '';
+        return `Binary (hex):\n\n${hex}${more}${suffix}`;
+      }
       // try JSON pretty
       try {
         const obj = JSON.parse(content);
