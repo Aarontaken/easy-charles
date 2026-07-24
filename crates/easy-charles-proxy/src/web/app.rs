@@ -124,6 +124,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn request_search_supports_exclusions_globs_suggestions_and_templates() {
+        let response = render("127.0.0.1:8888".parse().unwrap());
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        let html = std::str::from_utf8(&bytes).unwrap();
+        assert!(
+            html.contains("function tokenizeSearch")
+                && html.contains("function globSearchRegex")
+                && html.contains("function matchesSearchClause")
+                && html.contains("clause.negative ? !matched : matched"),
+            "request search should parse quoted tokens, wildcards, and exclusions"
+        );
+        assert!(
+            html.contains(r#"id="search-panel""#)
+                && html.contains("function buildSearchSuggestions")
+                && html.contains(r#"aria-autocomplete="list""#)
+                && html.contains("if (searchUi.items.length)")
+                && html.contains("closeSearchPanel();"),
+            "request search should expose keyboard-accessible examples and suggestions"
+        );
+        assert!(
+            html.contains(r#"id="search-save-btn""#)
+                && html.contains("searchTemplates/replace")
+                && html.contains("function applySearchTemplate"),
+            "request filters should be saveable as reusable local templates"
+        );
+    }
+
+    #[tokio::test]
     async fn detail_tabs_stick_while_request_header_scrolls_away() {
         let response = render("127.0.0.1:8888".parse().unwrap());
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
