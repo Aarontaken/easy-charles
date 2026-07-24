@@ -114,6 +114,38 @@ mod tests {
             html.contains("position: sticky; top: -14px; z-index: 5"),
             "JSON search toolbar should stay pinned while the response body scrolls"
         );
+        assert!(
+            html.contains(r#"aria-autocomplete="list""#)
+                && html.contains("function buildJsonSearchSuggestions")
+                && html.contains("function rankJsonSearchSuggestions")
+                && html.contains("data-json-suggestion-index"),
+            "JSON search should provide keyboard-accessible suggestions from keys, paths, and values"
+        );
+    }
+
+    #[tokio::test]
+    async fn detail_tabs_stick_while_request_header_scrolls_away() {
+        let response = render("127.0.0.1:8888".parse().unwrap());
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        let html = std::str::from_utf8(&bytes).unwrap();
+        assert!(
+            html.contains(r#".detail-pane[data-detail-kind="http"] .tabs"#)
+                && html.contains("position: sticky; top: 0; z-index: 9"),
+            "HTTP detail tabs should stay pinned while the request header scrolls"
+        );
+        assert!(
+            html.contains("function syncHttpDetailStickyMetrics")
+                && html.contains("--ec-detail-header-height")
+                && html.contains("--ec-detail-tabs-height"),
+            "detail sticky offsets should follow the rendered header and tab heights"
+        );
+        assert!(
+            html.contains(
+                "const nextScrollTop = Math.min(els.detailPane.scrollTop, tabs.offsetTop)"
+            ) && html.contains("min-height: calc(100% - var(--ec-detail-tabs-height, 40px))")
+                && html.contains("void els.detailPane.scrollHeight"),
+            "switching tabs should reveal the new tab content without restoring the large header"
+        );
     }
 
     #[tokio::test]
