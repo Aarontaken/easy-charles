@@ -172,4 +172,35 @@ mod tests {
             "incoming sessions should preserve the selected row's viewport position"
         );
     }
+
+    #[tokio::test]
+    async fn live_updates_preserve_unchanged_request_row_dom() {
+        let response = render("127.0.0.1:8888".parse().unwrap());
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        let html = std::str::from_utf8(&bytes).unwrap();
+        assert!(
+            html.contains("function reconcileTableRows(sessions)"),
+            "request list should reconcile rows by session id"
+        );
+        assert!(
+            html.contains("current?.isEqualNode(candidate)"),
+            "unchanged request rows should retain their DOM nodes"
+        );
+        assert!(
+            html.contains("_listPointerDownId != null"),
+            "live rendering should defer while a request row is being clicked"
+        );
+        assert!(
+            !html.contains("els.tableBody.innerHTML"),
+            "live updates must not replace the entire request list"
+        );
+        assert!(
+            html.contains("position: absolute; top: 100%; left: 0"),
+            "cell hover tools should remain offset below the request row"
+        );
+        assert!(
+            html.contains("position: absolute; top: 50%; right: 16px"),
+            "row hover actions should remain centered inside the request row"
+        );
+    }
 }

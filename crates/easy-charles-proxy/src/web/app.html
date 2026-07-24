@@ -2784,6 +2784,26 @@
     const BUFFER = 20;
     let _vsState = { startIdx: 0, endIdx: 0, totalRows: 0 };
     let _scrollRaf = 0;
+    let _listPointerDownId = null;
+    let _listRenderDeferred = false;
+
+    function finishListPointerInteraction() {
+      if (_listPointerDownId == null) return;
+      _listPointerDownId = null;
+      if (_listRenderDeferred) {
+        _listRenderDeferred = false;
+        scheduleApplyFilterAndRender();
+      }
+    }
+
+    els.tableBody.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      const row = e.target.closest('.table-row');
+      if (row) _listPointerDownId = row.dataset.id;
+    });
+    window.addEventListener('pointerup', finishListPointerInteraction, true);
+    window.addEventListener('pointercancel', finishListPointerInteraction, true);
+    window.addEventListener('blur', finishListPointerInteraction);
 
     function paintVirtualRows(rows) {
       const pane = els.tablePane;
@@ -2832,11 +2852,56 @@
           </div>`;
     }
 
+    const _rowTemplate = document.createElement('template');
+
+    function createRowElement(session) {
+      _rowTemplate.innerHTML = rowHtml(session).trim();
+      return _rowTemplate.content.firstElementChild;
+    }
+
+    // Keep unchanged request rows connected to the document. Replacing the
+    // whole tbody on every SSE frame cancels clicks whose pointerdown happened
+    // before the refresh and also restarts every CSS hover state.
+    function reconcileTableRows(sessions) {
+      const body = els.tableBody;
+      const existing = new Map(
+        [...body.children]
+          .filter(row => row.classList.contains('table-row'))
+          .map(row => [row.dataset.id, row])
+      );
+      let cursor = body.firstElementChild;
+
+      for (const session of sessions) {
+        const candidate = createRowElement(session);
+        const id = candidate.dataset.id;
+        const current = existing.get(id);
+
+        if (current?.isEqualNode(candidate)) {
+          if (current !== cursor) body.insertBefore(current, cursor);
+          cursor = current.nextElementSibling;
+        } else if (current === cursor) {
+          current.replaceWith(candidate);
+          cursor = candidate.nextElementSibling;
+        } else {
+          if (current) current.remove();
+          body.insertBefore(candidate, cursor);
+          cursor = candidate.nextElementSibling;
+        }
+        existing.delete(id);
+      }
+
+      for (const stale of existing.values()) stale.remove();
+    }
+
     function repaintVirtualOnly() {
       const filtered = state._lastFiltered;
       if (!filtered) return;
+      if (_listPointerDownId != null) {
+        _listRenderDeferred = true;
+        return;
+      }
       const visibleRows = paintVirtualRows(filtered);
-      els.tableBody.innerHTML = visibleRows.map(rowHtml).join("");
+      reconcileTableRows(visibleRows);
     }
     // ===== end virtual scroll =====================================
 
@@ -2892,7 +2957,7 @@
       const visibleRows = filtered.length > 200
         ? paintVirtualRows(filtered)
         : (els.tableBody.style.paddingTop = '', els.tableBody.style.paddingBottom = '', filtered);
-      els.tableBody.innerHTML = visibleRows.map(rowHtml).join("");
+      reconcileTableRows(visibleRows);
 
       els.tableBody.onclick = (e) => {
         const actBtn = e.target.closest('[data-act]');
@@ -4960,6 +5025,10 @@
     }
 
     applyFilterAndRender = function() {
+      if (_listPointerDownId != null) {
+        _listRenderDeferred = true;
+        return;
+      }
       const prevFiltered = state._lastFiltered ?? [];
       const prevCount = state._lastFiltered?.length ?? 0;
       const selectedId = state.selectedId;
