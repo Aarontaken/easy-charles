@@ -172,9 +172,7 @@ where
             )),
             ws_messages: Some(Vec::new()),
         });
-        let body = resp_body
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))
-            .boxed();
+        let body = resp_body.map_err(std::io::Error::other).boxed();
         return Ok(Response::from_parts(resp_parts, body));
     }
 
@@ -275,6 +273,7 @@ struct RelayState<S: SessionStore + 'static> {
     total_payload_bytes: u64,
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn relay<S>(
     runtime: Arc<ProxyRuntime<S>>,
     session_id: String,
@@ -412,6 +411,8 @@ impl<S: SessionStore + 'static> RelayState<S> {
             }
 
             self.messages.push(ws_msg.clone());
+            self.runtime
+                .update_session_ws_messages(&self.session_id, &self.messages);
 
             self.runtime.events.publish(ProxyEvent::WsMessageReceived {
                 session_id: self.session_id.clone(),
@@ -561,6 +562,23 @@ mod tests {
         ws.send(WsMsg::Text("hello proxy".into())).await.unwrap();
         let echoed = ws.next().await.unwrap().unwrap();
         assert_eq!(echoed.into_text().unwrap(), "hello proxy");
+
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if store.all().iter().any(|session| {
+                    session
+                        .ws_messages
+                        .as_ref()
+                        .is_some_and(|messages| messages.len() >= 2)
+                }) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("active WebSocket messages should be queryable before close");
+
         let _ = ws.close(None).await;
 
         tokio::time::timeout(Duration::from_secs(2), async {

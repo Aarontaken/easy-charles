@@ -94,21 +94,18 @@ where
             Poll::Ready(Some(Ok(frame))) => {
                 if frame.is_data() {
                     let data = frame.into_data().unwrap();
-                    match should_upload_throttle(&self.state) {
-                        Some(bps) => {
-                            let needed = Duration::from_secs_f64(data.len() as f64 / bps as f64);
-                            if needed > Duration::ZERO {
-                                self.pending = Some((data, Instant::now()));
-                                let delay = needed.min(Duration::from_millis(10));
-                                let waker = cx.waker().clone();
-                                tokio::spawn(async move {
-                                    tokio::time::sleep(delay).await;
-                                    waker.wake();
-                                });
-                                return Poll::Pending;
-                            }
+                    if let Some(bps) = should_upload_throttle(&self.state) {
+                        let needed = Duration::from_secs_f64(data.len() as f64 / bps as f64);
+                        if needed > Duration::ZERO {
+                            self.pending = Some((data, Instant::now()));
+                            let delay = needed.min(Duration::from_millis(10));
+                            let waker = cx.waker().clone();
+                            tokio::spawn(async move {
+                                tokio::time::sleep(delay).await;
+                                waker.wake();
+                            });
+                            return Poll::Pending;
                         }
-                        None => {}
                     }
                     return Poll::Ready(Some(Ok(Frame::data(data))));
                 }
@@ -163,21 +160,18 @@ where
             Poll::Ready(Some(Ok(frame))) => {
                 if frame.is_data() {
                     let data = frame.into_data().unwrap();
-                    match should_throttle(&self.state, data.len()) {
-                        Some(bps) => {
-                            let needed = Duration::from_secs_f64(data.len() as f64 / bps as f64);
-                            if needed > Duration::ZERO {
-                                self.pending = Some((data, Instant::now()));
-                                let delay = needed.min(Duration::from_millis(10));
-                                let waker = cx.waker().clone();
-                                tokio::spawn(async move {
-                                    tokio::time::sleep(delay).await;
-                                    waker.wake();
-                                });
-                                return Poll::Pending;
-                            }
+                    if let Some(bps) = should_throttle(&self.state, data.len()) {
+                        let needed = Duration::from_secs_f64(data.len() as f64 / bps as f64);
+                        if needed > Duration::ZERO {
+                            self.pending = Some((data, Instant::now()));
+                            let delay = needed.min(Duration::from_millis(10));
+                            let waker = cx.waker().clone();
+                            tokio::spawn(async move {
+                                tokio::time::sleep(delay).await;
+                                waker.wake();
+                            });
+                            return Poll::Pending;
                         }
-                        None => {}
                     }
                     return Poll::Ready(Some(Ok(Frame::data(data))));
                 }

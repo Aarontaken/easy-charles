@@ -147,15 +147,24 @@ ec
 
 - 零配置 CLI 入口：直接执行 `ec`，会在 `0.0.0.0:8888` 启动手机抓包、自动应用局域网
   白名单并打开 WebUI。使用 `--no-open` 可以禁止自动打开浏览器。
-- 简短命令：`ec ls`、`ec show --id …`、`ec clear`、`ec dev`、
-  `ec cert --out ca.pem`、`ec export --out capture.har`。
+- 简短命令：`ec ls`、`ec show --id …`、`ec body --id …`、`ec clear`、`ec dev`、
+  `ec watch`、`ec mock`、`ec throttle`、`ec ws`、`ec cert --out ca.pem` 和
+  `ec export --out capture.har`。
 - `start --upstream-proxy HOST:PORT` 可以通过 CONNECT 隧道将全部抓包流量转发给上游
   HTTP 代理。适合电脑已经使用 ClashX、Surge 或 V2Ray，但仍希望进行 MITM 抓包的场景。
 - `start --allow-client <SPEC>`（可重复传入）可以限制允许 MITM 和转发的客户端 IP。
   `<SPEC>` 支持单个 IP、CIDR、`lan`（RFC1918）和 `loopback`。当监听非 loopback 地址且
   未传入此参数时，easy-charles 默认使用 `lan`，避免 Mac 本机应用产生的噪声流量污染列表。
   本地 WebUI 和 API 始终保持可访问。
-- `sessions list` 支持服务端筛选参数：`--host`、`--method`、`--status`、`--path`。
+- `ec ls` 支持完整服务端筛选：host、method、精确状态码或状态码段、path、设备、MIME、
+  最小时长、最小响应大小和起止时间。
+- `ec body` 可以将指定会话的请求或响应原始 body 下载到文件或标准输出；`ec clear --keep`
+  可以在清理时保留指定会话。
+- `ec mock` 支持规则查询、创建、修改、启停、删除、排序、导入和导出；批量导入经过完整
+  校验后原子替换持久化规则。
+- `ec throttle` 支持读取配置、关闭限速、选择 2G/3G/4G/Slow WiFi 预设及设置自定义带宽和延迟。
+- `ec watch --jsonl` 可以订阅实时 SSE 事件；`ec ws` 支持列出、查看、实时监听和导出
+  WebSocket 消息。
 - HTTP/1.1 代理，以及使用自动生成根 CA 的 HTTPS MITM。
 - WebUI Mock 工作台：可以从零创建规则，也可以基于已抓取的请求直接创建；支持编辑
   JSON/文本响应、启用和停用、调整顺序、复制及删除。修改会自动持久化并立即生效，未命中
@@ -170,13 +179,17 @@ ec
   （`host:`/`path:`/`status:`/`mime:`/`device:`/`method:`）、高级筛选抽屉、收藏会话、
   自动跟随最新请求和“新增 N 条”提示；筛选结果超过 200 条时使用虚拟滚动表格。
 - JSON API：
-  - `/__easy_charles_api/sessions[?host=..&method=..&status=..&path=..]`
+  - `/__easy_charles_api/sessions`：支持 CLI 暴露的全部高级筛选参数，以及选择性清理。
   - `/__easy_charles_api/sessions/<id>`
+  - `/__easy_charles_api/sessions/<id>/body?dir=req|resp`：下载原始 body。
   - `/__easy_charles_api/export?format=json|har`
+  - `/__easy_charles_api/mocks`：Mock 规则 CRUD、排序和原子批量替换。
+  - `/__easy_charles_api/throttle`：查询和更新限速配置。
   - `/__easy_charles_api/status`：代理地址、证书 URL、白名单和已连接客户端的 JSON 快照。
   - `/__easy_charles_api/events`：`text/event-stream`（SSE）。连接建立后，服务端首先发送一帧
     `event: snapshot`，其中包含完整的会话和设备状态；之后在状态变化时推送
-    `event: session-created`、`event: sessions-cleared` 和 `event: device-updated`。
+    `event: session-created`、`event: session-updated`、`event: sessions-cleared`、
+    `event: device-updated`、`event: throttle-updated` 和 WebSocket 消息事件。
     WebUI 直接消费该接口，自动化程序也可以使用 `curl -N` 订阅。每 30 秒发送一次心跳注释。
   - `/__easy_charles_api/qr?text=<url>&scale=<1-20>`：为任意文本生成 SVG 二维码，WebUI
     使用它渲染证书下载二维码。
@@ -189,7 +202,7 @@ ec
 - 转发前断点
 - 磁盘持久化（`SessionStore` trait 已经存在，但目前只有内存实现）
 - cURL 导出和收藏
-- WebSocket 检查、限速和重写规则
+- 重写规则
 
 ## 面向 Agent 和自动化
 
@@ -223,7 +236,12 @@ ec status   --json                  # 主要地址、证书 URL、白名单和 l
 ec dev      --json                  # 已连接的手机和 Mac 应用
 ec ls       --json                  # 抓到的 HTTP 会话，支持筛选
 ec show --id <id> --json            # 完整请求和响应详情
-ec clear                            # 清空抓包会话
+ec body --id <id> --dir resp --out response.bin
+ec clear --keep <id>                # 清理但保留指定会话
+ec watch --jsonl                    # 持续输出实时事件
+ec mock ls --json                   # 管理持久化 Mock 规则
+ec throttle preset 3g --json        # 设置网络限速
+ec ws watch --id <id> --jsonl       # 持续输出 WebSocket 消息
 ```
 
 所有读取命令都支持 `--server HOST:PORT`，默认值为 `127.0.0.1:8888`，因此也可以连接到

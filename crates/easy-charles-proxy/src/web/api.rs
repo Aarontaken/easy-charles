@@ -555,6 +555,26 @@ where
     super::response(StatusCode::CREATED, "application/json; charset=utf-8", body)
 }
 
+pub(super) fn mocks_replace<S>(
+    runtime: &Arc<ProxyRuntime<S>>,
+    body: &str,
+) -> Result<Response<ProxyBody>>
+where
+    S: SessionStore + 'static,
+{
+    let config = match easy_charles_core::mock::MockConfig::from_json_str(body) {
+        Ok(config) => config,
+        Err(error) => return Ok(super::plain(StatusCode::BAD_REQUEST, &error)),
+    };
+    let replaced = runtime.replace_mock_rules(config)?;
+    let active_count = replaced.rules.iter().filter(|rule| rule.enabled).count();
+    let body = serde_json::to_string_pretty(&json!({
+        "rules": replaced.rules,
+        "active_count": active_count,
+    }))?;
+    super::response(StatusCode::OK, "application/json; charset=utf-8", body)
+}
+
 pub(super) fn mocks_update<S>(
     runtime: &Arc<ProxyRuntime<S>>,
     id: &str,
@@ -563,7 +583,7 @@ pub(super) fn mocks_update<S>(
 where
     S: SessionStore + 'static,
 {
-    if id.is_empty() || id == "reorder" {
+    if id.is_empty() {
         return Ok(super::plain(
             StatusCode::BAD_REQUEST,
             "missing mock rule id",
@@ -736,6 +756,7 @@ fn percent_decode(value: &str) -> String {
 }
 
 #[cfg(test)]
+#[allow(clippy::items_after_test_module)]
 mod tests {
     use super::*;
     use http::header::CONTENT_TYPE;
@@ -913,6 +934,39 @@ mod tests {
         assert_eq!(parsed["cleared"], serde_json::json!(1));
         assert_eq!(parsed["kept"], serde_json::json!(1));
         assert_eq!(runtime.list_sessions()[0].id, "b");
+    }
+
+    #[tokio::test]
+    async fn replace_mocks_validates_and_replaces_atomically() {
+        use crate::runtime::test_helpers::test_runtime;
+        use http_body_util::BodyExt;
+        use std::sync::Arc;
+
+        let test = test_runtime();
+        let runtime = Arc::new(test.runtime);
+        let response = mocks_replace(
+            &runtime,
+            r#"{
+                "rules": [{
+                    "id": "replacement",
+                    "name": "replacement rule",
+                    "enabled": true,
+                    "match": {"path": "/v1/*"},
+                    "response": {"status": 200, "body": "ok"}
+                }]
+            }"#,
+        )
+        .expect("response built");
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let parsed: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(parsed["active_count"], 1);
+        assert_eq!(runtime.mock_rules().rules[0].id, "replacement");
+
+        let invalid = mocks_replace(&runtime, r#"{"rules":[{"name":"bad"}]}"#)
+            .expect("invalid request response");
+        assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(runtime.mock_rules().rules[0].id, "replacement");
     }
 
     #[tokio::test]

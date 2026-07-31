@@ -418,7 +418,7 @@ mod tests {
     }
 
     #[test]
-    fn list_filtered_applies_since_until_lex_compare() {
+    fn list_filtered_applies_since_until() {
         let store = MemorySessionStore::new(10);
         store.insert(session_with_mime_dur_size(
             "1",
@@ -449,6 +449,21 @@ mod tests {
         });
         assert_eq!(mid.len(), 1);
         assert_eq!(mid[0].id, "2");
+    }
+
+    #[test]
+    fn list_filtered_compares_rfc3339_instants_across_offsets() {
+        let store = MemorySessionStore::new(10);
+        let mut at_boundary = session("boundary");
+        at_boundary.started_at = "2026-07-31T02:00:00Z".into();
+        store.insert(at_boundary);
+
+        let filter = SessionFilter {
+            since: Some("2026-07-31T10:00:00+08:00".into()),
+            until: Some("2026-07-31T10:00:00+08:00".into()),
+            ..SessionFilter::default()
+        };
+        assert_eq!(store.list_filtered(&filter).len(), 1);
     }
 
     #[test]

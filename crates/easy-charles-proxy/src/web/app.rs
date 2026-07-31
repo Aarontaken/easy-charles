@@ -9,9 +9,13 @@ const ICONS_SVG: &str = include_str!("icons.svg");
 
 pub(super) fn render(local_addr: SocketAddr) -> Response<ProxyBody> {
     let app_base = format!("http://{}/app", local_addr);
+    let throttle_presets =
+        serde_json::to_string(&easy_charles_core::throttle::ThrottleConfig::presets())
+            .unwrap_or_else(|_| "[]".to_string());
     let html = APP_HTML
         .replace("{{APP_BASE}}", &app_base)
-        .replace("{{ICONS_SVG}}", ICONS_SVG);
+        .replace("{{ICONS_SVG}}", ICONS_SVG)
+        .replace("{{THROTTLE_PRESETS}}", &throttle_presets);
     let mut response = super::response(StatusCode::OK, "text/html; charset=utf-8", html)
         .unwrap_or_else(super::error_response);
     response
@@ -39,6 +43,10 @@ mod tests {
         assert!(html.contains("ic-arrow-up"), "new icon missing from sprite");
         assert!(!html.contains("{{ICONS_SVG}}"), "placeholder still present");
         assert!(!html.contains("{{APP_BASE}}"), "placeholder still present");
+        assert!(
+            !html.contains("{{THROTTLE_PRESETS}}"),
+            "throttle presets placeholder still present"
+        );
     }
 
     #[tokio::test]

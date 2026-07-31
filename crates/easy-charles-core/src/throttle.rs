@@ -28,6 +28,54 @@ impl Default for ThrottleConfig {
     }
 }
 
+impl ThrottleConfig {
+    pub fn off() -> Self {
+        Self::default()
+    }
+
+    pub fn preset(name: &str) -> Option<Self> {
+        match name {
+            "2G (EDGE)" => Some(Self {
+                enabled: true,
+                download_bps: Some(35_000),
+                upload_bps: Some(32_000),
+                latency_ms: Some(400),
+                preset_name: name.to_string(),
+            }),
+            "3G (HSPA)" => Some(Self {
+                enabled: true,
+                download_bps: Some(200_000),
+                upload_bps: Some(96_000),
+                latency_ms: Some(150),
+                preset_name: name.to_string(),
+            }),
+            "4G (LTE)" => Some(Self {
+                enabled: true,
+                download_bps: Some(12_500_000),
+                upload_bps: Some(6_250_000),
+                latency_ms: Some(40),
+                preset_name: name.to_string(),
+            }),
+            "Slow WiFi" => Some(Self {
+                enabled: true,
+                download_bps: Some(1_250_000),
+                upload_bps: Some(625_000),
+                latency_ms: Some(60),
+                preset_name: name.to_string(),
+            }),
+            "Off" => Some(Self::off()),
+            _ => None,
+        }
+    }
+
+    pub fn presets() -> Vec<Self> {
+        ["Off", "2G (EDGE)", "3G (HSPA)", "4G (LTE)", "Slow WiFi"]
+            .into_iter()
+            .filter_map(Self::preset)
+            .collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -54,5 +102,15 @@ mod tests {
         assert!(json.contains("\"latency_ms\":400"));
         let roundtrip: ThrottleConfig = serde_json::from_str(&json).unwrap();
         assert_eq!(roundtrip, cfg);
+    }
+
+    #[test]
+    fn named_presets_are_shared_and_stable() {
+        let three_g = ThrottleConfig::preset("3G (HSPA)").expect("preset");
+        assert!(three_g.enabled);
+        assert_eq!(three_g.download_bps, Some(200_000));
+        assert_eq!(three_g.upload_bps, Some(96_000));
+        assert_eq!(three_g.latency_ms, Some(150));
+        assert_eq!(ThrottleConfig::preset("unknown"), None);
     }
 }

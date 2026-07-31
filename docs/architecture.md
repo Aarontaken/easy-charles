@@ -161,30 +161,38 @@ human at the terminal or an automation agent:
 
 ```bash
 # Daemon control
-easy-charles start [--no-open] [--listen HOST:PORT] [--allow-client SPEC]
-                   [--upstream-proxy HOST:PORT] [--max-sessions N]
-                   [--max-body-bytes SIZE]
-                   [--max-media-body-bytes SIZE]
-                   [--max-media-cache-bytes SIZE] [--ready-file PATH]
-easy-charles cert export --out ca.pem
+ec start [--no-open] [--listen HOST:PORT] [--allow-client SPEC]
+         [--upstream-proxy HOST:PORT] [--max-sessions N]
+         [--max-body-bytes SIZE] [--max-media-body-bytes SIZE]
+         [--max-media-cache-bytes SIZE] [--ready-file PATH]
+ec cert export --out ca.pem
 
 # Probes (agent-friendly: --json + graded exit codes 0/2/3)
-easy-charles check    [--server HOST:PORT] [--json]
-easy-charles status   [--server HOST:PORT] [--json]
-easy-charles devices  list [--server HOST:PORT] [--json]
+ec check  [--server HOST:PORT] [--json]
+ec status [--server HOST:PORT] [--json]
+ec dev    [--server HOST:PORT] [--json]
 
 # Captured-session inspection
-easy-charles sessions list  [--host ..] [--method ..] [--status ..] [--path ..] [--json]
-easy-charles sessions show  --id <id> [--json]
-easy-charles sessions clear [--json]
-easy-charles sessions export --format json|har --out capture.har
+ec ls [--host ..] [--method ..] [--status ..] [--status-class ..]
+      [--device ..] [--mime ..] [--min-duration-ms ..] [--min-size ..]
+      [--since ..] [--until ..] [--json]
+ec show --id <id> [--json]
+ec body --id <id> --dir req|resp --out PATH
+ec clear [--keep <id> ...] [--json]
+ec export --format json|har --out capture.har
+
+# Runtime configuration and real-time inspection
+ec mock <ls|show|create|update|delete|enable|disable|reorder|export|apply>
+ec throttle <show|off|preset|set>
+ec watch [--event NAME] [--jsonl]
+ec ws <ls|show|watch|export>
 ```
 
 Aspirational commands not yet implemented:
 
 ```bash
-easy-charles replay --session <id>      # planned
-easy-charles cert install               # planned
+ec replay --session <id>      # planned
+ec cert install               # planned
 ```
 
 This pushes the project toward:

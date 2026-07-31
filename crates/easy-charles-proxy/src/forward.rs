@@ -255,7 +255,7 @@ where
             Poll::Ready(Some(Err(error))) => {
                 let description = describe_error_chain(&error);
                 self.finish();
-                Poll::Ready(Some(Err(io::Error::new(io::ErrorKind::Other, description))))
+                Poll::Ready(Some(Err(io::Error::other(description))))
             }
             Poll::Ready(None) => {
                 self.finish();
@@ -419,7 +419,7 @@ where
             Poll::Ready(Some(Err(error))) => {
                 let description = describe_error_chain(&error);
                 self.finish(Some(description.clone()));
-                Poll::Ready(Some(Err(io::Error::new(io::ErrorKind::Other, description))))
+                Poll::Ready(Some(Err(io::Error::other(description))))
             }
             Poll::Ready(None) => {
                 self.finish(None);

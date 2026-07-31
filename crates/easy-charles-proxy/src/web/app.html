@@ -3187,16 +3187,12 @@
     }
 
     // --- throttle ---
+    const throttlePresets = {{THROTTLE_PRESETS}};
+
     els.throttlePreset.addEventListener("change", () => {
       const name = els.throttlePreset.value;
-      const presets = {
-        "Off":        { enabled: false, download_bps: null, upload_bps: null, latency_ms: null, preset_name: "Off" },
-        "2G (EDGE)":  { enabled: true,  download_bps: 35000, upload_bps: 32000, latency_ms: 400, preset_name: "2G (EDGE)" },
-        "3G (HSPA)":  { enabled: true,  download_bps: 200000, upload_bps: 96000, latency_ms: 150, preset_name: "3G (HSPA)" },
-        "4G (LTE)":   { enabled: true,  download_bps: 12500000, upload_bps: 6250000, latency_ms: 40, preset_name: "4G (LTE)" },
-        "Slow WiFi":  { enabled: true,  download_bps: 1250000, upload_bps: 625000, latency_ms: 60, preset_name: "Slow WiFi" },
-      };
-      const cfg = presets[name] || presets["Off"];
+      const cfg = throttlePresets.find((preset) => preset.preset_name === name)
+        || throttlePresets.find((preset) => preset.preset_name === "Off");
       fetch("/__easy_charles_api/throttle", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },

@@ -22,6 +22,7 @@ use http::header::{CONTENT_TYPE, LOCATION};
 use http::{Method, Request, Response, StatusCode};
 use http_body_util::BodyExt;
 use hyper::body::Incoming;
+use percent_encoding::percent_decode_str;
 
 use crate::runtime::ProxyRuntime;
 use crate::ProxyBody;
@@ -100,6 +101,10 @@ where
             api::throttle_put(runtime, body_str)
         }
         (Method::GET, "/__easy_charles_api/mocks") => api::mocks_list(runtime),
+        (Method::PUT, "/__easy_charles_api/mocks") => {
+            let body_bytes = request.into_body().collect().await?.to_bytes();
+            api::mocks_replace(runtime, std::str::from_utf8(&body_bytes).unwrap_or(""))
+        }
         (Method::POST, "/__easy_charles_api/mocks") => {
             let body_bytes = request.into_body().collect().await?.to_bytes();
             api::mocks_create(runtime, std::str::from_utf8(&body_bytes).unwrap_or(""))
@@ -109,13 +114,15 @@ where
             api::mocks_reorder(runtime, std::str::from_utf8(&body_bytes).unwrap_or(""))
         }
         (Method::PUT, _) if path.starts_with("/__easy_charles_api/mocks/") => {
-            let id = path.trim_start_matches("/__easy_charles_api/mocks/");
+            let id = percent_decode_str(path.trim_start_matches("/__easy_charles_api/mocks/"))
+                .decode_utf8_lossy();
             let body_bytes = request.into_body().collect().await?.to_bytes();
-            api::mocks_update(runtime, id, std::str::from_utf8(&body_bytes).unwrap_or(""))
+            api::mocks_update(runtime, &id, std::str::from_utf8(&body_bytes).unwrap_or(""))
         }
         (Method::DELETE, _) if path.starts_with("/__easy_charles_api/mocks/") => {
-            let id = path.trim_start_matches("/__easy_charles_api/mocks/");
-            api::mocks_delete(runtime, id)
+            let id = percent_decode_str(path.trim_start_matches("/__easy_charles_api/mocks/"))
+                .decode_utf8_lossy();
+            api::mocks_delete(runtime, &id)
         }
         (Method::GET, _)
             if path.starts_with("/__easy_charles_api/sessions/") && path.ends_with("/body") =>

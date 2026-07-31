@@ -420,6 +420,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 1.0.69",
+ "time",
  "tokio",
  "webbrowser",
 ]
@@ -433,6 +434,7 @@ dependencies = [
  "http",
  "serde",
  "serde_json",
+ "time",
  "tokio",
  "uuid",
 ]
@@ -454,6 +456,7 @@ dependencies = [
  "hyper-rustls",
  "hyper-util",
  "libc",
+ "percent-encoding",
  "qrcode",
  "rcgen",
  "rustls",

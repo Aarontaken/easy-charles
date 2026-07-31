@@ -442,7 +442,7 @@ git add crates/easy-charles-core/src/model.rs crates/easy-charles-core/src/stora
 git commit -m "feat(core): extend SessionFilter with mime/threshold/time-window predicates
 
 Adds mime_prefixes (OR prefix match), status_class (2/3/4/5),
-min_duration_ms, min_response_size, since/until (RFC3339 lex compare).
+min_duration_ms, min_response_size, since/until (RFC3339 instant comparison).
 All optional, all AND-combined."
 ```
 

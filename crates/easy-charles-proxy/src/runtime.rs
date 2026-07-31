@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use easy_charles_core::config::{is_client_allowed, ProxyConfig};
-use easy_charles_core::model::{Session, SessionFilter, SessionSummary};
+use easy_charles_core::model::{Session, SessionFilter, SessionSummary, WsMessage};
 use easy_charles_core::storage::SessionStore;
 use http::Method;
 use hyper::body::Incoming;
@@ -258,6 +258,15 @@ where
             .publish(crate::events::ProxyEvent::SessionUpdated(summary));
     }
 
+    /// Persist the current WebSocket frame list without emitting another
+    /// session lifecycle event. Frame subscribers receive `WsMessageReceived`.
+    pub(crate) fn update_session_ws_messages(&self, id: &str, messages: &[WsMessage]) {
+        if let Some(mut session) = self.store.get(id) {
+            session.ws_messages = Some(messages.to_vec());
+            self.store.insert(session);
+        }
+    }
+
     /// Notify SSE subscribers that the session store was cleared. Called
     /// from the DELETE /sessions HTTP handler.
     pub fn broadcast_sessions_cleared(&self) {
@@ -356,6 +365,13 @@ where
         ids: &[String],
     ) -> Result<easy_charles_core::mock::MockConfig> {
         self.mocks.reorder(ids)
+    }
+
+    pub fn replace_mock_rules(
+        &self,
+        config: easy_charles_core::mock::MockConfig,
+    ) -> Result<easy_charles_core::mock::MockConfig> {
+        self.mocks.replace(config)
     }
 
     /// Lossy renderer for printing the allowlist back to the operator.

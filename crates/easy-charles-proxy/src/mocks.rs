@@ -123,6 +123,17 @@ impl MockRuleStore {
         Ok(self.snapshot())
     }
 
+    pub(crate) fn replace(&self, config: MockConfig) -> Result<MockConfig> {
+        config.validate().map_err(anyhow::Error::msg)?;
+        let mut guard = self
+            .rules
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.persist(&config)?;
+        *guard = config.clone();
+        Ok(config)
+    }
+
     fn mutate(&self, apply: impl FnOnce(&mut MockConfig)) -> Result<()> {
         let mut guard = self
             .rules
@@ -182,5 +193,19 @@ mod tests {
         assert_eq!(reloaded.snapshot().rules[0].name, "changed");
         assert!(reloaded.delete(&created.id).unwrap());
         assert!(reloaded.snapshot().rules.is_empty());
+    }
+
+    #[test]
+    fn replace_is_atomic_and_persisted() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = MockRuleStore::load(dir.path(), MockConfig::default()).unwrap();
+        let config = MockConfig {
+            rules: vec![rule("replacement")],
+        };
+        store.replace(config).unwrap();
+        drop(store);
+
+        let reloaded = MockRuleStore::load(dir.path(), MockConfig::default()).unwrap();
+        assert_eq!(reloaded.snapshot().rules[0].name, "replacement");
     }
 }

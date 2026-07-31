@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionSummary {
@@ -95,8 +96,7 @@ impl Session {
 /// `client_ips` empty == no device filter, otherwise OR by IP;
 /// `mime_prefixes` empty == no mime filter, otherwise prefix OR match against
 /// `SessionSummary::response_content_type`;
-/// `since` / `until` are RFC3339 strings, compared by lexicographic order
-/// (RFC3339 lex order == temporal order).
+/// `since` / `until` are RFC3339 timestamps, compared as absolute instants.
 #[derive(Debug, Clone, Default)]
 pub struct SessionFilter {
     pub host: Option<String>,
@@ -182,16 +182,36 @@ impl SessionFilter {
             }
         }
         if let Some(ref since) = self.since {
-            if session.started_at.as_str() < since.as_str() {
+            if !rfc3339_at_or_after(&session.started_at, since) {
                 return false;
             }
         }
         if let Some(ref until) = self.until {
-            if session.started_at.as_str() > until.as_str() {
+            if !rfc3339_at_or_before(&session.started_at, until) {
                 return false;
             }
         }
         true
+    }
+}
+
+fn rfc3339_at_or_after(value: &str, bound: &str) -> bool {
+    match (
+        OffsetDateTime::parse(value, &Rfc3339),
+        OffsetDateTime::parse(bound, &Rfc3339),
+    ) {
+        (Ok(value), Ok(bound)) => value >= bound,
+        _ => false,
+    }
+}
+
+fn rfc3339_at_or_before(value: &str, bound: &str) -> bool {
+    match (
+        OffsetDateTime::parse(value, &Rfc3339),
+        OffsetDateTime::parse(bound, &Rfc3339),
+    ) {
+        (Ok(value), Ok(bound)) => value <= bound,
+        _ => false,
     }
 }
 

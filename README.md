@@ -155,8 +155,9 @@ What works today:
 - CLI zero-config entry: `ec` (no args) starts phone capture on
   `0.0.0.0:8888`, auto-applies a LAN allowlist, and opens the WebUI.
   Use `--no-open` to skip the browser.
-- Short commands: `ec ls`, `ec show --id …`, `ec clear`, `ec dev`,
-  `ec cert --out ca.pem`, `ec export --out capture.har`.
+- Short commands: `ec ls`, `ec show --id …`, `ec body --id …`, `ec clear`,
+  `ec dev`, `ec watch`, `ec mock`, `ec throttle`, `ec ws`,
+  `ec cert --out ca.pem`, and `ec export --out capture.har`.
 - `start --upstream-proxy HOST:PORT` forwards every captured request
   through an upstream HTTP proxy via CONNECT tunnel — useful when your
   system is already behind ClashX/Surge/V2Ray and you still want to
@@ -167,7 +168,14 @@ What works today:
   without passing this flag, easy-charles defaults to `lan` so noisy
   Mac apps don't pollute the capture. The local web UI / API stays
   reachable regardless.
-- `sessions list` supports server-side filtering: `--host`, `--method`, `--status`, `--path`.
+- `ec ls` exposes the full server-side filter set: host, method, exact status
+  or status class, path, device, MIME, minimum duration/size, and time window.
+- `ec body` downloads captured request/response bodies, while
+  `ec clear --keep` preserves selected sessions during cleanup.
+- `ec mock` manages persisted rules (CRUD, enable/disable, reorder, atomic
+  apply, import/export), and `ec throttle` manages presets or custom rates.
+- `ec watch --jsonl` streams SSE events; `ec ws` lists, shows, watches, and
+  exports captured WebSocket messages.
 - HTTP/1.1 proxying + HTTPS MITM with an auto-generated root CA.
 - WebUI Mock Studio: create a rule from scratch or directly from a captured
   request, edit JSON/text responses, enable/disable, reorder, duplicate, and
@@ -188,16 +196,18 @@ What works today:
   filter drawer, starred sessions, follow-latest with "new N" chip, and
   virtual-scrolled table once a filter exceeds 200 rows.
 - JSON API:
-  - `/__easy_charles_api/sessions[?host=..&method=..&status=..&path=..]`
+  - `/__easy_charles_api/sessions` — advanced filters plus selective clearing.
   - `/__easy_charles_api/sessions/<id>`
+  - `/__easy_charles_api/sessions/<id>/body?dir=req|resp` — raw body download.
   - `/__easy_charles_api/export?format=json|har`
+  - `/__easy_charles_api/mocks` — CRUD, reorder, and atomic bulk replacement.
+  - `/__easy_charles_api/throttle` — inspect and update throttling.
   - `/__easy_charles_api/status` — JSON snapshot of proxy address, cert
     URL, allowlist, and connected clients.
   - `/__easy_charles_api/events` — `text/event-stream` (SSE). On
     connect, the server writes one `event: snapshot` frame with the
-    full sessions + devices state, then pushes `event: session-created`
-    / `event: sessions-cleared` / `event: device-updated` frames as
-    state changes. The WebUI consumes this directly; agents can also
+    full sessions + devices state, then pushes session, device, throttle,
+    and WebSocket event frames as state changes. The WebUI consumes this directly; agents can also
     `curl -N` it. Heartbeat comment line every 30s.
   - `/__easy_charles_api/qr?text=<url>&scale=<1-20>` — SVG QR code for
     arbitrary text; used by the WebUI to render the cert-download QR.
@@ -212,7 +222,7 @@ What is **not** implemented yet (tracked in `docs/architecture.md`):
 - on-disk **persistence** (the `SessionStore` trait is in place, but only an
   in-memory implementation exists)
 - curl export / favorites
-- websocket inspection, throttling, rewrite rules
+- rewrite rules
 
 ## For agents / automation
 
@@ -249,7 +259,12 @@ ec status   --json                  # primary address, cert URL, allowlist, loop
 ec dev      --json                  # phones / mac apps that have connected
 ec ls       --json                  # captured HTTP sessions, with optional filters
 ec show --id <id> --json            # full request/response for one session
-ec clear                            # drop all captured sessions
+ec body --id <id> --dir resp --out response.bin
+ec clear --keep <id>                # clear while preserving selected sessions
+ec watch --jsonl                    # stream daemon events as JSON Lines
+ec mock ls --json                   # manage persisted mock rules
+ec throttle preset 3g --json        # update network throttling
+ec ws watch --id <id> --jsonl       # stream WebSocket messages
 ```
 
 Every read command accepts `--server HOST:PORT` (default `127.0.0.1:8888`)

@@ -1,6 +1,8 @@
 use bytes::Bytes;
-use http_body_util::BodyExt;
-use hyper::{Method, Request, Uri};
+use http_body_util::{BodyExt, Full};
+use hyper::body::Incoming;
+use hyper::header::CONTENT_TYPE;
+use hyper::{Method, Request, Response, Uri};
 use hyper_util::client::legacy::{connect::HttpConnector, Client};
 use hyper_util::rt::TokioExecutor;
 
@@ -24,86 +26,110 @@ pub async fn fetch_json<T: serde::de::DeserializeOwned>(
     server: &str,
     path: &str,
 ) -> Result<T, ClientError> {
-    let body = fetch_text(server, path).await?;
-    serde_json::from_str(&body).map_err(|e| ClientError::Other(e.into()))
+    request_json::<(), T>(server, Method::GET, path, None).await
 }
 
 pub async fn fetch_text(server: &str, path: &str) -> Result<String, ClientError> {
-    let client: Client<HttpConnector, http_body_util::Empty<Bytes>> =
-        Client::builder(TokioExecutor::new()).build(HttpConnector::new());
-    let uri: Uri = build_uri(server, path)?;
-
-    let response = client
-        .request(
-            Request::get(uri)
-                .body(http_body_util::Empty::new())
-                .map_err(|e| ClientError::Other(e.into()))?,
-        )
-        .await
-        .map_err(|e| ClientError::Unreachable {
-            server: server.to_string(),
-            source: anyhow::anyhow!(e),
-        })?;
-    handle_response(response, path).await
+    request_text(server, Method::GET, path, None, None).await
 }
 
-pub async fn delete_text(server: &str, path: &str) -> Result<String, ClientError> {
-    let client: Client<HttpConnector, http_body_util::Empty<Bytes>> =
+pub async fn request_json<TReq, TResp>(
+    server: &str,
+    method: Method,
+    path: &str,
+    body: Option<&TReq>,
+) -> Result<TResp, ClientError>
+where
+    TReq: serde::Serialize + ?Sized,
+    TResp: serde::de::DeserializeOwned,
+{
+    let encoded = body
+        .map(serde_json::to_vec)
+        .transpose()
+        .map_err(|error| ClientError::Other(error.into()))?;
+    let raw = request_text(server, method, path, encoded, Some("application/json")).await?;
+    serde_json::from_str(&raw).map_err(|error| ClientError::Other(error.into()))
+}
+
+pub async fn request_text(
+    server: &str,
+    method: Method,
+    path: &str,
+    body: Option<Vec<u8>>,
+    content_type: Option<&str>,
+) -> Result<String, ClientError> {
+    let response = request_stream(server, method, path, body, content_type).await?;
+    let bytes = response
+        .into_body()
+        .collect()
+        .await
+        .map_err(|error| ClientError::Other(anyhow::anyhow!(error.to_string())))?
+        .to_bytes();
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+pub async fn request_stream(
+    server: &str,
+    method: Method,
+    path: &str,
+    body: Option<Vec<u8>>,
+    content_type: Option<&str>,
+) -> Result<Response<Incoming>, ClientError> {
+    let client: Client<HttpConnector, Full<Bytes>> =
         Client::builder(TokioExecutor::new()).build(HttpConnector::new());
     let uri: Uri = build_uri(server, path)?;
-    let req = Request::builder()
-        .method(Method::DELETE)
-        .uri(uri)
-        .body(http_body_util::Empty::new())
-        .map_err(|e| ClientError::Other(e.into()))?;
+    let mut builder = Request::builder().method(method).uri(uri);
+    if let Some(content_type) = content_type {
+        builder = builder.header(CONTENT_TYPE, content_type);
+    }
+    let request = builder
+        .body(Full::new(Bytes::from(body.unwrap_or_default())))
+        .map_err(|error| ClientError::Other(error.into()))?;
     let response = client
-        .request(req)
+        .request(request)
         .await
-        .map_err(|e| ClientError::Unreachable {
+        .map_err(|error| ClientError::Unreachable {
             server: server.to_string(),
-            source: anyhow::anyhow!(e),
+            source: anyhow::anyhow!(error),
         })?;
-    handle_response(response, path).await
+    handle_response_status(response, path).await
 }
 
 fn build_uri(server: &str, path: &str) -> Result<Uri, ClientError> {
     format!("http://{server}{path}")
         .parse::<Uri>()
-        .map_err(|e| ClientError::Other(anyhow::anyhow!("invalid server address {server}: {e}")))
+        .map_err(|error| {
+            ClientError::Other(anyhow::anyhow!("invalid server address {server}: {error}"))
+        })
 }
 
-async fn handle_response(
-    response: hyper::Response<hyper::body::Incoming>,
+async fn handle_response_status(
+    response: Response<Incoming>,
     path: &str,
-) -> Result<String, ClientError> {
+) -> Result<Response<Incoming>, ClientError> {
     let status = response.status();
+    if status.is_success() {
+        return Ok(response);
+    }
     let body = response
         .into_body()
         .collect()
         .await
-        .map_err(|e| ClientError::Other(anyhow::anyhow!(e.to_string())))?
+        .map_err(|error| ClientError::Other(anyhow::anyhow!(error.to_string())))?
         .to_bytes();
-    let body_str = String::from_utf8_lossy(&body).to_string();
-
+    let body = String::from_utf8_lossy(&body).into_owned();
     if status.as_u16() == 404 {
         return Err(ClientError::NotFound {
             path: path.to_string(),
         });
     }
-    if !status.is_success() {
-        return Err(ClientError::HttpStatus {
-            status: status.as_u16(),
-            body: body_str,
-        });
-    }
-    Ok(body_str)
+    Err(ClientError::HttpStatus {
+        status: status.as_u16(),
+        body,
+    })
 }
 
 /// Minimal `application/x-www-form-urlencoded` encoder for query values.
-///
-/// We avoid pulling in `percent-encoding` because the only thing we ever
-/// pass in are user-provided filters (host, method, path...), which are
-/// short ASCII strings.
 pub fn url_encode(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for byte in value.bytes() {
