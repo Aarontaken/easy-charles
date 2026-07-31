@@ -10,7 +10,7 @@ resolver = "2"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/Aarontaken/easy-charles"
-version = "0.1.0"
+version = "0.2.0"
 
 # cargo-dist uses this optimized profile for release artifacts.
 [profile.dist]
