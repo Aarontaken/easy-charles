@@ -82,6 +82,10 @@ pub struct RunArgs {
     /// Atomically write a JSON readiness payload to PATH once bound.
     #[arg(long, value_name = "PATH")]
     pub ready_file: Option<PathBuf>,
+    /// Directory for the CA, persisted mock rules and preview cache.
+    /// Defaults to the per-user platform data directory (or $EASY_CHARLES_DATA_DIR).
+    #[arg(long, value_name = "PATH")]
+    pub data_dir: Option<PathBuf>,
 }
 
 #[derive(Debug, Parser)]

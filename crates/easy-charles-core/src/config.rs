@@ -9,6 +9,83 @@ pub const DEFAULT_MAX_MEDIA_BODY_BYTES: usize = 64 * 1024 * 1024;
 pub const DEFAULT_MAX_MEDIA_CACHE_BYTES: usize = 512 * 1024 * 1024;
 pub const DEFAULT_MAX_SESSIONS: usize = 5_000;
 
+/// Legacy location of the persistent data directory, relative to the
+/// process's working directory. Kept only for migrating installs created
+/// before [`default_data_dir`] stopped depending on the working directory.
+pub const LEGACY_DATA_DIR: &str = ".easy-charles";
+
+/// Environment variable that explicitly selects the persistent data directory.
+pub const DATA_DIR_ENV: &str = "EASY_CHARLES_DATA_DIR";
+
+/// Returns the persistent data directory override from [`DATA_DIR_ENV`],
+/// if one is set and non-empty.
+pub fn data_dir_from_env() -> Option<PathBuf> {
+    std::env::var_os(DATA_DIR_ENV)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+}
+
+/// Per-user directory holding the generated CA, persisted mock rules and
+/// media preview cache. It intentionally does not depend on the process's
+/// working directory: changing the directory from which `ec` is launched
+/// must not mint another root CA (a phone trusting the old CA would then
+/// reject every intercepted TLS connection).
+pub fn platform_data_dir() -> Option<PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        home_dir().map(|home| {
+            home.join("Library")
+                .join("Application Support")
+                .join("easy-charles")
+        })
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::env::var_os("LOCALAPPDATA")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| home_dir().map(|home| home.join("AppData").join("Local")))
+            .map(|base| base.join("easy-charles"))
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if let Some(xdg) = std::env::var_os("XDG_DATA_HOME") {
+            let path = PathBuf::from(xdg);
+            if path.is_absolute() {
+                return Some(path.join("easy-charles"));
+            }
+        }
+        home_dir().map(|home| home.join(".local").join("share").join("easy-charles"))
+    }
+    #[cfg(not(any(unix, target_os = "windows")))]
+    {
+        None
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+}
+
+#[cfg(target_os = "windows")]
+fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("USERPROFILE")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+}
+
+/// Resolves the default data directory used by the CLI and [`ProxyConfig::default`]:
+/// `$EASY_CHARLES_DATA_DIR`, then the platform per-user data directory, then
+/// the legacy relative directory as a last resort when no home is available.
+pub fn default_data_dir() -> PathBuf {
+    data_dir_from_env()
+        .or_else(platform_data_dir)
+        .unwrap_or_else(|| PathBuf::from(LEGACY_DATA_DIR))
+}
+
 #[derive(Debug, Clone)]
 pub struct ProxyConfig {
     pub listen_addr: String,
@@ -162,7 +239,7 @@ impl Default for ProxyConfig {
             max_media_body_bytes: DEFAULT_MAX_MEDIA_BODY_BYTES,
             max_media_cache_bytes: DEFAULT_MAX_MEDIA_CACHE_BYTES,
             max_sessions: DEFAULT_MAX_SESSIONS,
-            data_dir: PathBuf::from(".easy-charles"),
+            data_dir: default_data_dir(),
             upstream_proxy: None,
             client_allowlist: Vec::new(),
             mocks: MockConfig::default(),

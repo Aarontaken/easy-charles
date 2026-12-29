@@ -26,6 +26,7 @@ fn start_with_ready_file_writes_payload_atomically() {
             "--ready-file",
             ready.to_str().unwrap(),
         ])
+        .env("EASY_CHARLES_DATA_DIR", dir.path().join("ec-data"))
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()

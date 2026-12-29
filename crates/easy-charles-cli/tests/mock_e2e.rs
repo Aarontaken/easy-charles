@@ -29,8 +29,10 @@ async fn matching_request_returns_mock_without_upstream_and_is_captured() {
         }"#,
     )
     .unwrap();
+    let tempdir = tempfile::tempdir().unwrap();
     let config = ProxyConfig {
         listen_addr: "127.0.0.1:0".into(),
+        data_dir: tempdir.path().to_path_buf(),
         mocks,
         ..ProxyConfig::default()
     };

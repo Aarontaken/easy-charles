@@ -69,6 +69,12 @@ ec
   管理规则即可，详见 [Mock 响应规则](docs/mock-rules.md)。
 - `--ready-file PATH`：守护进程完成端口绑定后，以原子方式写入一份 JSON 文件，便于
   自动化程序轮询并读取实际生效的 `primary_address`、`listen`、`cert_url` 和 `pid`。
+- `--data-dir PATH`：CA 证书、持久化 Mock 规则和媒体预览缓存的存放目录。默认固定在
+  用户目录（macOS 为 `~/Library/Application Support/easy-charles`，Linux 为
+  `$XDG_DATA_HOME/easy-charles` 或 `~/.local/share/easy-charles`），也可用环境变量
+  `EASY_CHARLES_DATA_DIR` 覆盖。CA 不再随启动目录变化：升级后首次启动时，如果当前
+  目录存在旧的 `./.easy-charles`（CA 和 `mock-rules.json`），会自动复制到新目录，
+  旧目录保留不动。
 
 ## 项目目标
 

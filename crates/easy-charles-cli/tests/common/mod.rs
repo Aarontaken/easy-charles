@@ -17,14 +17,17 @@ pub fn install_crypto() {
 
 pub async fn start_runtime() -> std::net::SocketAddr {
     install_crypto();
+    let tempdir = tempfile::tempdir().expect("tempdir");
     let config = ProxyConfig {
         listen_addr: "127.0.0.1:0".into(),
+        data_dir: tempdir.path().to_path_buf(),
         ..ProxyConfig::default()
     };
     let store = Arc::new(MemorySessionStore::new(config.max_sessions));
     let runtime = ProxyRuntime::new(config, store).expect("runtime");
     let (tx, rx) = tokio::sync::oneshot::channel();
     tokio::spawn(async move {
+        let _tempdir = tempdir;
         let _ = runtime
             .run_with_ready(move |addr| {
                 let _ = tx.send(addr);

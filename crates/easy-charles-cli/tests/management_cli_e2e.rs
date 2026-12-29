@@ -39,6 +39,7 @@ fn start_daemon_on_port(workdir: &std::path::Path, port: u16) -> Daemon {
             ready.to_str().expect("ready path"),
         ])
         .current_dir(workdir)
+        .env("EASY_CHARLES_DATA_DIR", workdir.join("ec-data"))
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()

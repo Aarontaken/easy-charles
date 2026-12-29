@@ -1229,8 +1229,12 @@ mod tests {
     async fn response_body_drain_finishes_session_after_receiver_drops() {
         ensure_rustls_provider();
         let store = Arc::new(MemorySessionStore::new(8));
-        let runtime =
-            Arc::new(crate::ProxyRuntime::new(ProxyConfig::default(), store.clone()).unwrap());
+        let tempdir = tempfile::tempdir().unwrap();
+        let config = ProxyConfig {
+            data_dir: tempdir.path().to_path_buf(),
+            ..ProxyConfig::default()
+        };
+        let runtime = Arc::new(crate::ProxyRuntime::new(config, store.clone()).unwrap());
         let request_id = "drop-receiver".to_string();
         let response_body = StreamingCaptureBody::new(
             Full::new(bytes::Bytes::from_static(b"ok")).boxed(),

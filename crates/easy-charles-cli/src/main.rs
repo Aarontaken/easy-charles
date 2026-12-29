@@ -135,7 +135,10 @@ async fn start_command(args: RunArgs) -> Result<()> {
         max_media_cache_bytes,
         mock_file,
         ready_file,
+        data_dir,
     } = args;
+    let data_dir = resolve_data_dir(data_dir);
+
     let upstream_proxy = upstream_proxy
         .map(|raw| UpstreamProxyConfig::parse(&raw).map_err(|error| anyhow!(error)))
         .transpose()?;
@@ -165,12 +168,14 @@ async fn start_command(args: RunArgs) -> Result<()> {
     };
     let enabled_mock_count = mocks.rules.iter().filter(|rule| rule.enabled).count();
 
+    let data_dir_display = data_dir.clone();
     let config = ProxyConfig {
         listen_addr: listen.clone(),
         max_body_bytes,
         max_media_body_bytes,
         max_media_cache_bytes,
         max_sessions,
+        data_dir,
         upstream_proxy: upstream_proxy.clone(),
         client_allowlist: client_allowlist.clone(),
         mocks,
@@ -193,6 +198,7 @@ async fn start_command(args: RunArgs) -> Result<()> {
     };
 
     println!("ec · phone capture on {listen}");
+    println!("data dir: {}", data_dir_display.display());
     if let Some(upstream) = &upstream_proxy {
         println!("upstream proxy: {}", upstream.addr());
     }
@@ -289,6 +295,92 @@ async fn start_command(args: RunArgs) -> Result<()> {
         .await
 }
 
+/// Resolve the persistent data directory, migrating a legacy
+/// working-directory-local `./.easy-charles` when no explicit location was
+/// requested. Before the directory was made working-directory independent,
+/// every checkout could own its own CA; seeding the stable directory on the
+/// first start after upgrading keeps the phone's installed CA working.
+fn resolve_data_dir(explicit: Option<PathBuf>) -> PathBuf {
+    let env_data_dir = easy_charles_core::config::data_dir_from_env();
+    let was_explicit = explicit.is_some() || env_data_dir.is_some();
+    let data_dir = explicit
+        .or(env_data_dir)
+        .or_else(easy_charles_core::config::platform_data_dir)
+        .unwrap_or_else(|| PathBuf::from(easy_charles_core::config::LEGACY_DATA_DIR));
+    if !was_explicit {
+        let legacy = PathBuf::from(easy_charles_core::config::LEGACY_DATA_DIR);
+        match migrate_legacy_data_dir(&legacy, &data_dir) {
+            Ok(true) => println!(
+                "migrated legacy data from {} to {} (CA and mock rules; the old directory was left in place)",
+                legacy.display(),
+                data_dir.display()
+            ),
+            Ok(false) => {}
+            Err(error) => eprintln!(
+                "warning: failed to migrate legacy data from {} to {}: {error:#}",
+                legacy.display(),
+                data_dir.display()
+            ),
+        }
+    }
+    data_dir
+}
+
+/// Copy the legacy working-directory data directory (`.easy-charles`) into the
+/// stable per-user data directory on the first default-path start after
+/// upgrading. Returns `true` when something was copied.
+fn migrate_legacy_data_dir(legacy: &Path, target: &Path) -> Result<bool> {
+    if legacy == target || !legacy.is_dir() {
+        return Ok(false);
+    }
+
+    const CA_FILES: [&str; 2] = ["easy-charles-ca.pem", "easy-charles-ca-key.pem"];
+    const MOCK_FILE: &str = "mock-rules.json";
+    let mut migrated = false;
+
+    let legacy_has_ca = CA_FILES.iter().all(|name| legacy.join(name).is_file());
+    let target_has_ca = CA_FILES.iter().all(|name| target.join(name).is_file());
+    if legacy_has_ca && !target_has_ca {
+        fs::create_dir_all(target)
+            .with_context(|| format!("failed to create data dir {}", target.display()))?;
+        for name in CA_FILES {
+            fs::copy(legacy.join(name), target.join(name)).with_context(|| {
+                format!(
+                    "failed to copy {} to {}",
+                    legacy.join(name).display(),
+                    target.display()
+                )
+            })?;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(
+                target.join("easy-charles-ca-key.pem"),
+                fs::Permissions::from_mode(0o600),
+            )?;
+        }
+        migrated = true;
+    }
+
+    let legacy_mocks = legacy.join(MOCK_FILE);
+    let target_mocks = target.join(MOCK_FILE);
+    if legacy_mocks.is_file() && !target_mocks.exists() {
+        fs::create_dir_all(target)
+            .with_context(|| format!("failed to create data dir {}", target.display()))?;
+        fs::copy(&legacy_mocks, &target_mocks).with_context(|| {
+            format!(
+                "failed to copy {} to {}",
+                legacy_mocks.display(),
+                target_mocks.display()
+            )
+        })?;
+        migrated = true;
+    }
+
+    Ok(migrated)
+}
+
 fn write_ready_file(
     path: &std::path::Path,
     primary: Option<&str>,
@@ -368,7 +460,10 @@ fn format_byte_size(bytes: usize) -> String {
 }
 
 fn cert_export(out: PathBuf) -> Result<()> {
-    let config = ProxyConfig::default();
+    let config = ProxyConfig {
+        data_dir: resolve_data_dir(None),
+        ..ProxyConfig::default()
+    };
     let store = Arc::new(MemorySessionStore::new(config.max_sessions));
     let runtime = ProxyRuntime::new(config, store)?;
     if let Some(parent) = out.parent().filter(|parent| !parent.as_os_str().is_empty()) {
@@ -1416,5 +1511,57 @@ mod tests {
             &SessionFilterArgs::default(),
             Some("session-id"),
         ));
+    }
+
+    #[test]
+    fn legacy_data_dir_migrates_ca_and_mock_rules_once() {
+        let temp = tempfile::tempdir().unwrap();
+        let legacy = temp.path().join(".easy-charles");
+        let target = temp.path().join("stable");
+        std::fs::create_dir_all(&legacy).unwrap();
+        std::fs::write(legacy.join("easy-charles-ca.pem"), "legacy-ca").unwrap();
+        std::fs::write(legacy.join("easy-charles-ca-key.pem"), "legacy-key").unwrap();
+        std::fs::write(legacy.join("mock-rules.json"), "legacy-rules").unwrap();
+
+        assert!(super::migrate_legacy_data_dir(&legacy, &target).unwrap());
+        assert_eq!(
+            std::fs::read_to_string(target.join("easy-charles-ca.pem")).unwrap(),
+            "legacy-ca"
+        );
+        assert_eq!(
+            std::fs::read_to_string(target.join("easy-charles-ca-key.pem")).unwrap(),
+            "legacy-key"
+        );
+        assert_eq!(
+            std::fs::read_to_string(target.join("mock-rules.json")).unwrap(),
+            "legacy-rules"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(target.join("easy-charles-ca-key.pem"))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+
+        // A later start must not overwrite the stable directory's CA with the
+        // old one, nor copy the mock file again.
+        std::fs::write(target.join("easy-charles-ca.pem"), "current-ca").unwrap();
+        assert!(!super::migrate_legacy_data_dir(&legacy, &target).unwrap());
+        assert_eq!(
+            std::fs::read_to_string(target.join("easy-charles-ca.pem")).unwrap(),
+            "current-ca"
+        );
+    }
+
+    #[test]
+    fn legacy_data_dir_missing_is_a_noop() {
+        let temp = tempfile::tempdir().unwrap();
+        let legacy = temp.path().join(".easy-charles");
+        let target = temp.path().join("stable");
+        assert!(!super::migrate_legacy_data_dir(&legacy, &target).unwrap());
+        assert!(!target.exists());
     }
 }

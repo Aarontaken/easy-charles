@@ -76,6 +76,14 @@ Useful flags:
 - `--ready-file PATH` — write a small JSON file (atomically) once the
   daemon is bound, so an automation agent can poll and then read the
   effective `primary_address`, `listen`, `cert_url`, and `pid`.
+- `--data-dir PATH` — directory for the generated CA, persisted Mock rules
+  and media preview cache. It defaults to the per-user data directory
+  (`~/Library/Application Support/easy-charles` on macOS,
+  `$XDG_DATA_HOME/easy-charles` or `~/.local/share/easy-charles` on Linux)
+  and can also be set with `EASY_CHARLES_DATA_DIR`. The CA no longer depends
+  on the launch directory: on the first start after upgrading, a legacy
+  `./.easy-charles` (CA + `mock-rules.json`) is copied into the new directory
+  automatically, leaving the old directory in place.
 
 ## Goals
 
